@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   HeartPulse,
   Droplets,
@@ -30,6 +30,16 @@ import {
   DocumentPreviewModal,
   FileUploadBox,
 } from './FamilyUI';
+import {
+  validateName,
+  validateMobile,
+  validateDob,
+  validateMessage,
+  validateSelect,
+  sanitizePhoneInput,
+  focusFirstInvalidField,
+  inputErrorBorder,
+} from '@/lib/form-validation';
 
 const MED_TABS = [
   { key: 'family-med-history', label: 'Medical History', icon: HeartPulse },
@@ -118,8 +128,23 @@ export default function MedicalRecordsView({ activeSubpage }) {
     });
   };
 
+  const [medErrors, setMedErrors] = useState({});
+  const [reportErrors, setReportErrors] = useState({});
+  const medFormRef = useRef(null);
+  const reportFormRef = useRef(null);
+
   const saveEditor = (e) => {
     e.preventDefault();
+    const errs = {
+      bloodGroup: validateSelect(form.bloodGroup, 'Blood Group'),
+      doctorPhone: validateMobile(form.doctorPhone, { required: false, allowInternational: true, label: 'Doctor Phone' }),
+    };
+    const filtered = Object.fromEntries(Object.entries(errs).filter(([, v]) => Boolean(v)));
+    setMedErrors(filtered);
+    if (Object.keys(filtered).length > 0) {
+      focusFirstInvalidField(filtered, medFormRef.current);
+      return;
+    }
     upsertMedicalRecord({
       ...form,
       existingDiseases: String(form.existingDiseases || '').split(',').map((s) => s.trim()).filter(Boolean),
@@ -128,12 +153,19 @@ export default function MedicalRecordsView({ activeSubpage }) {
       previousSurgeries: String(form.previousSurgeries || '').split(',').map((s) => s.trim()).filter(Boolean),
     });
     setEditingMemberId(null);
+    setMedErrors({});
   };
 
   const handleAddReport = (e) => {
     e.preventDefault();
-    if (!reportDraft.title.trim()) {
-      notify('Enter report title.', 'error');
+    const errs = {
+      title: validateMessage(reportDraft.title, { required: true, minLength: 2, label: 'Report Title' }),
+      date: validateDob(reportDraft.date, { required: false, allowFuture: false, label: 'Report Date' }),
+    };
+    const filtered = Object.fromEntries(Object.entries(errs).filter(([, v]) => Boolean(v)));
+    setReportErrors(filtered);
+    if (Object.keys(filtered).length > 0) {
+      focusFirstInvalidField(filtered, reportFormRef.current);
       return;
     }
     const row = rows.find((r) => r.member.id === reportModalMemberId);
@@ -142,7 +174,7 @@ export default function MedicalRecordsView({ activeSubpage }) {
       ...(row.med.reports || []),
       {
         id: `mr-${Date.now()}`,
-        title: reportDraft.title,
+        title: reportDraft.title.trim(),
         date: reportDraft.date || new Date().toISOString().slice(0, 10),
         lab: reportDraft.lab || 'MuftMadad Diagnostics',
         fileName: reportDraft.fileName || 'medical_report.pdf',
@@ -155,6 +187,7 @@ export default function MedicalRecordsView({ activeSubpage }) {
       reports: nextReports,
     });
     setReportDraft({ title: '', date: '', lab: '', fileName: '' });
+    setReportErrors({});
     setReportModalMemberId(null);
   };
 
@@ -420,15 +453,20 @@ export default function MedicalRecordsView({ activeSubpage }) {
         open={Boolean(editingMemberId)}
         title={`Medical Record — ${form.memberName || ''}`}
         subtitle="Update individual medical history, medications, allergies, doctor & insurance details"
-        onClose={() => setEditingMemberId(null)}
+        onClose={() => { setEditingMemberId(null); setMedErrors({}); }}
       >
-        <form onSubmit={saveEditor} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Field label="Blood Group" required>
+        <form ref={medFormRef} noValidate onSubmit={saveEditor} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <Field label="Blood Group" required error={medErrors.bloodGroup}>
             <select
-              className={inputClass}
+              name="bloodGroup"
+              className={inputErrorBorder(medErrors.bloodGroup, inputClass)}
               value={form.bloodGroup || ''}
-              onChange={(e) => setForm({ ...form, bloodGroup: e.target.value })}
+              onChange={(e) => {
+                setForm({ ...form, bloodGroup: e.target.value });
+                setMedErrors({ ...medErrors, bloodGroup: validateSelect(e.target.value, 'Blood Group') });
+              }}
             >
+              <option value="">Select</option>
               {BLOOD_GROUPS.map((bg) => (
                 <option key={bg} value={bg}>
                   {bg}
@@ -478,11 +516,19 @@ export default function MedicalRecordsView({ activeSubpage }) {
               onChange={(e) => setForm({ ...form, doctorSpecialty: e.target.value })}
             />
           </Field>
-          <Field label="Doctor Phone">
+          <Field label="Doctor Phone" error={medErrors.doctorPhone}>
             <input
-              className={inputClass}
+              name="doctorPhone"
+              type="tel"
+              inputMode="tel"
+              className={inputErrorBorder(medErrors.doctorPhone, inputClass)}
               value={form.doctorPhone || ''}
-              onChange={(e) => setForm({ ...form, doctorPhone: e.target.value })}
+              onChange={(e) => {
+                const val = sanitizePhoneInput(e.target.value, { allowInternational: true });
+                setForm({ ...form, doctorPhone: val });
+                if (medErrors.doctorPhone) setMedErrors({ ...medErrors, doctorPhone: validateMobile(val, { required: false, allowInternational: true, label: 'Doctor Phone' }) });
+              }}
+              onBlur={() => setMedErrors({ ...medErrors, doctorPhone: validateMobile(form.doctorPhone, { required: false, allowInternational: true, label: 'Doctor Phone' }) })}
             />
           </Field>
           <Field label="Preferred Hospital">
@@ -524,25 +570,35 @@ export default function MedicalRecordsView({ activeSubpage }) {
       <Modal
         open={Boolean(reportModalMemberId)}
         title="Upload Medical Report"
-        onClose={() => setReportModalMemberId(null)}
+        onClose={() => { setReportModalMemberId(null); setReportErrors({}); }}
       >
-        <form onSubmit={handleAddReport} className="space-y-4">
-          <Field label="Report Title" required>
+        <form ref={reportFormRef} noValidate onSubmit={handleAddReport} className="space-y-4">
+          <Field label="Report Title" required error={reportErrors.title}>
             <input
+              name="title"
               required
-              className={inputClass}
+              className={inputErrorBorder(reportErrors.title, inputClass)}
               placeholder="e.g. Complete Blood Count & Lipid Profile"
               value={reportDraft.title}
-              onChange={(e) => setReportDraft({ ...reportDraft, title: e.target.value })}
+              onChange={(e) => {
+                setReportDraft({ ...reportDraft, title: e.target.value });
+                if (reportErrors.title) setReportErrors({ ...reportErrors, title: validateMessage(e.target.value, { required: true, minLength: 2, label: 'Report Title' }) });
+              }}
+              onBlur={() => setReportErrors({ ...reportErrors, title: validateMessage(reportDraft.title, { required: true, minLength: 2, label: 'Report Title' }) })}
             />
           </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Report Date">
+            <Field label="Report Date" error={reportErrors.date}>
               <input
+                name="date"
                 type="date"
-                className={inputClass}
+                max={new Date().toISOString().split('T')[0]}
+                className={inputErrorBorder(reportErrors.date, inputClass)}
                 value={reportDraft.date}
-                onChange={(e) => setReportDraft({ ...reportDraft, date: e.target.value })}
+                onChange={(e) => {
+                  setReportDraft({ ...reportDraft, date: e.target.value });
+                  if (reportErrors.date) setReportErrors({ ...reportErrors, date: validateDob(e.target.value, { required: false, allowFuture: false, label: 'Report Date' }) });
+                }}
               />
             </Field>
             <Field label="Diagnostic Lab / Hospital">

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useRef } from 'react';
 import {
   Search,
   RefreshCw,
@@ -16,6 +16,8 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { labApi, rupees, title } from '@/lib/lab-api';
+import FieldError from '@/components/ui/FieldError';
+import { focusFirstInvalidField, inputErrorBorder } from '@/lib/form-validation';
 import {
   cardClass,
   inputClass,
@@ -59,6 +61,21 @@ export default function PatientBookingsView({
 
   const [rescheduleTarget, setRescheduleTarget] = useState(null);
   const [newDateTime, setNewDateTime] = useState('');
+  const [rescheduleError, setRescheduleError] = useState('');
+  const rescheduleFormRef = useRef(null);
+
+  const validateNewDateTime = (val) => {
+    if (!val) return 'Collection date and time is required.';
+    const dt = new Date(val);
+    const maxDate = new Date(Date.now() + 90 * 86400000);
+    if (!Number.isFinite(dt.getTime()) || dt <= new Date()) {
+      return 'Please select a future date and time.';
+    }
+    if (dt > maxDate) {
+      return 'Please choose a date within the next 90 days.';
+    }
+    return '';
+  };
 
   const counts = useMemo(() => {
     const c = { all: bookings.length, upcoming: 0, pending: 0, completed: 0, cancelled: 0 };
@@ -119,12 +136,15 @@ export default function PatientBookingsView({
 
   const handleReschedule = async (e) => {
     e.preventDefault();
-    if (!rescheduleTarget || !newDateTime) return;
-    const dt = new Date(newDateTime);
-    if (!Number.isFinite(dt.getTime()) || dt <= new Date()) {
-      notify('Choose a valid future date & time.', 'error');
+    if (!rescheduleTarget) return;
+    const dtErr = validateNewDateTime(newDateTime);
+    if (dtErr) {
+      setRescheduleError(dtErr);
+      focusFirstInvalidField({ newDateTime: dtErr }, rescheduleFormRef.current);
       return;
     }
+    const dt = new Date(newDateTime);
+    setRescheduleError('');
     setBusy(true);
     try {
       // Cancel existing uncollected booking and rebook cleanly with the new slot via real backend endpoints
@@ -142,6 +162,9 @@ export default function PatientBookingsView({
           phone: rescheduleTarget.phone,
           address: rescheduleTarget.address,
           area_id: String(rescheduleTarget.area_id),
+          collection_mode:
+            rescheduleTarget.collection_mode ||
+            (String(rescheduleTarget.address || '').startsWith('[Lab Visit]') ? 'lab' : 'home'),
           collection_at: dt.toISOString(),
           test_ids: (rescheduleTarget.items || []).map((i) => i.test_id).filter(Boolean),
           request_key: crypto.randomUUID(),
@@ -253,6 +276,11 @@ export default function PatientBookingsView({
                     <p className="text-xs text-slate-500 flex flex-wrap items-center gap-3">
                       <span>Lab: <strong>{b.laboratory_name || 'Partner Lab (Assigning)'}</strong></span>
                       <span>Appointment: <strong>{formatDateTime(b.collection_at)}</strong></span>
+                      <span>
+                        {b.collection_mode === 'lab' || String(b.address || '').startsWith('[Lab Visit]')
+                          ? 'Lab Visit – No Home Collection Charges'
+                          : `Home Sample Collection Fee: ${rupees(b.collection_fee || 0)}`}
+                      </span>
                     </p>
                   </div>
 
@@ -371,7 +399,7 @@ export default function PatientBookingsView({
               </div>
 
               <div className="rounded-xl border border-slate-200 p-4 space-y-2">
-                <p className="text-xs font-bold uppercase text-slate-500">Tests Ordered</p>
+                <p className="text-xs font-bold uppercase text-slate-500">Tests Ordered &amp; Fee Breakdown</p>
                 {(detailBooking.items || []).map((item, idx) => (
                   <div key={idx} className="flex justify-between text-xs">
                     <span>
@@ -380,6 +408,20 @@ export default function PatientBookingsView({
                     <span className="font-bold">{rupees(item.price)}</span>
                   </div>
                 ))}
+                <div className="flex justify-between border-t border-slate-100 pt-2 text-xs text-slate-600">
+                  <span>
+                    {detailBooking.collection_mode === 'lab' || String(detailBooking.address || '').startsWith('[Lab Visit]')
+                      ? 'Lab Visit – No Home Collection Charges'
+                      : 'Home Sample Collection Fee'}
+                  </span>
+                  <span className="font-bold text-emerald-700">
+                    {rupees(detailBooking.collection_fee || 0)}
+                  </span>
+                </div>
+                <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-extrabold text-blue-700">
+                  <span>Total Payable</span>
+                  <span>{rupees(detailBooking.total)}</span>
+                </div>
               </div>
 
               <div className="space-y-2">
@@ -448,6 +490,8 @@ export default function PatientBookingsView({
       {rescheduleTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
           <form
+            ref={rescheduleFormRef}
+            noValidate
             onSubmit={handleReschedule}
             className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl space-y-4"
           >
@@ -455,17 +499,25 @@ export default function PatientBookingsView({
             <p className="text-xs text-slate-500">
               Current slot: {formatDateTime(rescheduleTarget.collection_at)}. Select a new date and time within 90 days.
             </p>
-            <input
-              type="datetime-local"
-              required
-              className={inputClass}
-              value={newDateTime}
-              onChange={(e) => setNewDateTime(e.target.value)}
-            />
+            <div>
+              <input
+                name="newDateTime"
+                type="datetime-local"
+                required
+                className={inputErrorBorder(rescheduleError, inputClass)}
+                value={newDateTime}
+                onChange={(e) => {
+                  setNewDateTime(e.target.value);
+                  if (rescheduleError) setRescheduleError(validateNewDateTime(e.target.value));
+                }}
+                onBlur={() => setRescheduleError(validateNewDateTime(newDateTime))}
+              />
+              <FieldError error={rescheduleError} />
+            </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setRescheduleTarget(null)}
+                onClick={() => { setRescheduleTarget(null); setRescheduleError(''); }}
                 className={secondaryBtn}
               >
                 Cancel

@@ -134,6 +134,11 @@ export function downloadBookingReceipt(booking, rupeesFn) {
     .join('\n');
   const pay = getPaymentBadge(booking);
 
+  const isLabVisit =
+    booking.collection_mode === 'lab' ||
+    String(booking.address || '').startsWith('[Lab Visit]');
+  const effectiveCollectionFee = isLabVisit ? 0 : Number(booking.collection_fee || 0);
+
   const content = [
     '========================================',
     '        MUFT MADAD DIAGNOSTICS',
@@ -143,7 +148,7 @@ export function downloadBookingReceipt(booking, rupeesFn) {
     `Sample Barcode   : ${booking.barcode || 'Assigned at collection'}`,
     `Patient Name     : ${booking.patient_name}`,
     `Mobile Number    : ${booking.phone}`,
-    `Collection Mode  : ${String(booking.address || '').startsWith('[Lab Visit]') ? 'Diagnostic Lab Visit' : 'Home Sample Collection'}`,
+    `Collection Mode  : ${isLabVisit ? 'Lab Visit – No Home Collection Charges' : 'Home Sample Collection'}`,
     `Address / Lab    : ${booking.address}, ${booking.area_name || ''}`,
     `Laboratory       : ${booking.laboratory_name || 'Assigned Lab'}`,
     `Scheduled At     : ${formatDateTime(booking.collection_at)}`,
@@ -153,7 +158,7 @@ export function downloadBookingReceipt(booking, rupeesFn) {
     'SELECTED TESTS & PACKAGES:',
     testsList || '- Diagnostic Booking',
     '----------------------------------------',
-    `Collection Fee   : ${rupeesFn(booking.collection_fee || 0)}`,
+    `${isLabVisit ? 'Collection Fee   : ₹0 (Lab Visit)' : `Collection Fee   : ${rupeesFn(effectiveCollectionFee)}`}`,
     `Total Amount     : ${rupeesFn(booking.total || 0)}`,
     `Paid Amount      : ${rupeesFn(booking.paid_amount || 0)}`,
     '========================================',

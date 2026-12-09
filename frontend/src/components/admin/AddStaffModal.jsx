@@ -1,7 +1,20 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import axios from "axios";
+import FieldError from "@/components/ui/FieldError";
+import {
+  validateName,
+  validateMobile,
+  validateEmail,
+  validatePassword,
+  validateAge,
+  validateDob,
+  validateSelect,
+  sanitizePhoneInput,
+  focusFirstInvalidField,
+  inputErrorBorder,
+} from "@/lib/form-validation";
 import {
   X,
   UserPlus,
@@ -48,9 +61,11 @@ export default function AddStaffModal({ isOpen, onClose, onStaffAdded }) {
   const [metaLoading, setMetaLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
+  const [fieldErrors, setFieldErrors] = useState({});
   const [successCreds, setSuccessCreds] = useState(null);
   const [copied, setCopied] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const formRef = useRef(null);
 
   // Generate random strong password
   const generateRandomPassword = () => {
@@ -167,25 +182,48 @@ export default function AddStaffModal({ isOpen, onClose, onStaffAdded }) {
     }));
   };
 
+  const validateStaffField = (field, data = formData) => {
+    switch (field) {
+      case "facility_id":
+        return validateSelect(data.facility_id, "Facility");
+      case "name":
+        return validateName(data.name, { required: true, label: "Full Name" });
+      case "phone":
+        return validateMobile(data.phone, { required: true, label: "Mobile number" });
+      case "email":
+        return validateEmail(data.email, { required: false, label: "Email address" });
+      case "aadhar_number": {
+        const clean = String(data.aadhar_number || "").replace(/\D/g, "");
+        if (!clean) return "";
+        return clean.length === 12 ? "" : "Aadhar Number must be exactly 12 digits.";
+      }
+      case "age":
+        return validateAge(data.age, { required: false, min: 18, max: 85, label: "Age" });
+      case "dob":
+        return validateDob(data.dob, { required: false, allowFuture: false, label: "Date of Birth" });
+      case "password":
+        return validatePassword(data.password, { required: true, requireComplexity: true, label: "Password" });
+      default:
+        return "";
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError(null);
 
-    // Validations
-    if (!formData.name.trim()) {
-      setError("Please enter staff member's full name");
-      return;
+    const errs = {};
+    for (const f of ["facility_id", "name", "phone", "email", "aadhar_number", "age", "dob", "password"]) {
+      const msg = validateStaffField(f);
+      if (msg) errs[f] = msg;
     }
-    const cleanPhone = formData.phone.replace(/\D/g, "");
-    if (cleanPhone.length !== 10) {
-      setError("Mobile number must be exactly 10 digits");
-      return;
-    }
-    if (formData.aadhar_number && formData.aadhar_number.replace(/\D/g, "").length !== 12) {
-      setError("Aadhar Number must be exactly 12 digits (or leave blank)");
+    setFieldErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      focusFirstInvalidField(errs, formRef.current);
       return;
     }
 
+    const cleanPhone = formData.phone.replace(/\D/g, "");
     setSubmitting(true);
     try {
       const token = typeof window !== "undefined" ? localStorage.getItem("authToken") : null;
@@ -193,6 +231,8 @@ export default function AddStaffModal({ isOpen, onClose, onStaffAdded }) {
         `${API}/admin-users/staff`,
         {
           ...formData,
+          name: formData.name.trim(),
+          email: formData.email?.trim() ? formData.email.trim().toLowerCase() : "",
           phone: cleanPhone,
           aadhar_number: formData.aadhar_number ? formData.aadhar_number.replace(/\D/g, "") : null,
         },
@@ -204,11 +244,18 @@ export default function AddStaffModal({ isOpen, onClose, onStaffAdded }) {
 
       if (res.data?.success) {
         setSuccessCreds(res.data.credentials);
+        setFieldErrors({});
         if (onStaffAdded) onStaffAdded(res.data.data);
       }
     } catch (err) {
       console.error("Error creating staff account:", err);
-      setError(err.response?.data?.message || "Failed to create staff account");
+      const msg = err.response?.data?.message || "Failed to create staff account";
+      if (err.response?.data?.field) {
+        const fld = err.response.data.field;
+        setFieldErrors((prev) => ({ ...prev, [fld]: msg }));
+        focusFirstInvalidField({ [fld]: msg }, formRef.current);
+      }
+      setError(msg);
     } finally {
       setSubmitting(false);
     }
@@ -333,7 +380,7 @@ Please keep your password secure. You can log in using your Mobile number and Pa
             </div>
           ) : (
             /* Creation Form */
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form ref={formRef} noValidate onSubmit={handleSubmit} className="space-y-4">
               {error && (
                 <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-start gap-2 animate-shake">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -394,9 +441,13 @@ Please keep your password secure. You can log in using your Mobile number and Pa
                   Facility Name
                 </label>
                 <select
+                  name="facility_id"
                   value={formData.facility_id}
-                  onChange={handleFacilitySelect}
-                  className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-xs sm:text-sm bg-slate-50/50 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  onChange={(e) => {
+                    handleFacilitySelect(e);
+                    if (fieldErrors.facility_id) setFieldErrors((p) => ({ ...p, facility_id: validateSelect(e.target.value, "Facility") }));
+                  }}
+                  className={inputErrorBorder(fieldErrors.facility_id, "w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-xs sm:text-sm bg-slate-50/50 focus:outline-none focus:ring-2 focus:ring-blue-500")}
                 >
                   {formData.facility_type === "hospital" &&
                     (meta.hospitals.length > 0 ? (
@@ -431,6 +482,7 @@ Please keep your password secure. You can log in using your Mobile number and Pa
                       <option value="">No sample collectors found</option>
                     ))}
                 </select>
+                <FieldError error={fieldErrors.facility_id} />
               </div>
 
               {/* Staff Member Personal Info */}
@@ -447,14 +499,21 @@ Please keep your password secure. You can log in using your Mobile number and Pa
                     <div className="relative">
                       <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
+                        name="name"
                         type="text"
                         required
                         value={formData.name}
-                        onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                        onChange={(e) => {
+                          const next = { ...formData, name: e.target.value };
+                          setFormData(next);
+                          if (fieldErrors.name) setFieldErrors((p) => ({ ...p, name: validateStaffField("name", next) }));
+                        }}
+                        onBlur={() => setFieldErrors((p) => ({ ...p, name: validateStaffField("name") }))}
                         placeholder="e.g. Ramesh Chandra"
-                        className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        className={inputErrorBorder(fieldErrors.name, "w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500")}
                       />
                     </div>
+                    <FieldError error={fieldErrors.name} />
                   </div>
 
                   <div>
@@ -464,17 +523,23 @@ Please keep your password secure. You can log in using your Mobile number and Pa
                     <div className="relative">
                       <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
+                        name="phone"
                         type="tel"
+                        inputMode="numeric"
                         maxLength={10}
                         required
                         value={formData.phone}
-                        onChange={(e) =>
-                          setFormData({ ...formData, phone: e.target.value.replace(/\D/g, "").slice(0, 10) })
-                        }
+                        onChange={(e) => {
+                          const next = { ...formData, phone: sanitizePhoneInput(e.target.value, { allowInternational: false }) };
+                          setFormData(next);
+                          if (fieldErrors.phone) setFieldErrors((p) => ({ ...p, phone: validateStaffField("phone", next) }));
+                        }}
+                        onBlur={() => setFieldErrors((p) => ({ ...p, phone: validateStaffField("phone") }))}
                         placeholder="9876543210"
-                        className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        className={inputErrorBorder(fieldErrors.phone, "w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500")}
                       />
                     </div>
+                    <FieldError error={fieldErrors.phone} />
                   </div>
                 </div>
 
@@ -486,13 +551,20 @@ Please keep your password secure. You can log in using your Mobile number and Pa
                     <div className="relative">
                       <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
+                        name="email"
                         type="email"
                         value={formData.email}
-                        onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                        onChange={(e) => {
+                          const next = { ...formData, email: e.target.value };
+                          setFormData(next);
+                          if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: validateStaffField("email", next) }));
+                        }}
+                        onBlur={() => setFieldErrors((p) => ({ ...p, email: validateStaffField("email") }))}
                         placeholder="staff@example.com"
-                        className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        className={inputErrorBorder(fieldErrors.email, "w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500")}
                       />
                     </div>
+                    <FieldError error={fieldErrors.email} />
                   </div>
 
                   <div>
@@ -502,16 +574,22 @@ Please keep your password secure. You can log in using your Mobile number and Pa
                     <div className="relative">
                       <CreditCard className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
+                        name="aadhar_number"
                         type="text"
+                        inputMode="numeric"
                         maxLength={12}
                         value={formData.aadhar_number}
-                        onChange={(e) =>
-                          setFormData({ ...formData, aadhar_number: e.target.value.replace(/\D/g, "").slice(0, 12) })
-                        }
+                        onChange={(e) => {
+                          const next = { ...formData, aadhar_number: e.target.value.replace(/\D/g, "").slice(0, 12) };
+                          setFormData(next);
+                          if (fieldErrors.aadhar_number) setFieldErrors((p) => ({ ...p, aadhar_number: validateStaffField("aadhar_number", next) }));
+                        }}
+                        onBlur={() => setFieldErrors((p) => ({ ...p, aadhar_number: validateStaffField("aadhar_number") }))}
                         placeholder="12-digit Aadhar number"
-                        className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        className={inputErrorBorder(fieldErrors.aadhar_number, "w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500")}
                       />
                     </div>
+                    <FieldError error={fieldErrors.aadhar_number} />
                   </div>
                 </div>
 
@@ -521,14 +599,21 @@ Please keep your password secure. You can log in using your Mobile number and Pa
                       Age (Years)
                     </label>
                     <input
+                      name="age"
                       type="number"
                       min={18}
                       max={85}
                       value={formData.age}
-                      onChange={(e) => setFormData({ ...formData, age: e.target.value })}
+                      onChange={(e) => {
+                        const next = { ...formData, age: e.target.value };
+                        setFormData(next);
+                        if (fieldErrors.age) setFieldErrors((p) => ({ ...p, age: validateStaffField("age", next) }));
+                      }}
+                      onBlur={() => setFieldErrors((p) => ({ ...p, age: validateStaffField("age") }))}
                       placeholder="e.g. 28"
-                      className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className={inputErrorBorder(fieldErrors.age, "w-full px-3 py-2 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500")}
                     />
+                    <FieldError error={fieldErrors.age} />
                   </div>
 
                   <div>
@@ -537,12 +622,20 @@ Please keep your password secure. You can log in using your Mobile number and Pa
                     </label>
                     <div className="relative">
                       <input
+                        name="dob"
                         type="date"
+                        max={new Date().toISOString().split("T")[0]}
                         value={formData.dob}
-                        onChange={(e) => setFormData({ ...formData, dob: e.target.value })}
-                        className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        onChange={(e) => {
+                          const next = { ...formData, dob: e.target.value };
+                          setFormData(next);
+                          if (fieldErrors.dob) setFieldErrors((p) => ({ ...p, dob: validateStaffField("dob", next) }));
+                        }}
+                        onBlur={() => setFieldErrors((p) => ({ ...p, dob: validateStaffField("dob") }))}
+                        className={inputErrorBorder(fieldErrors.dob, "w-full px-3 py-2 border border-slate-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500")}
                       />
                     </div>
+                    <FieldError error={fieldErrors.dob} />
                   </div>
                 </div>
               </div>
@@ -623,22 +716,30 @@ Please keep your password secure. You can log in using your Mobile number and Pa
                   </button>
                 </div>
 
-                <div className="flex rounded-xl overflow-hidden border border-slate-200 bg-slate-50 focus-within:ring-2 focus-within:ring-blue-500">
+                <div className={`flex rounded-xl overflow-hidden border ${fieldErrors.password ? "border-red-500 ring-1 ring-red-200" : "border-slate-200 focus-within:ring-2 focus-within:ring-blue-500"} bg-slate-50`}>
                   <input
+                    name="password"
                     type={showPassword ? "text" : "password"}
                     required
                     value={formData.password}
-                    onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                    onChange={(e) => {
+                      const next = { ...formData, password: e.target.value };
+                      setFormData(next);
+                      if (fieldErrors.password) setFieldErrors((p) => ({ ...p, password: validateStaffField("password", next) }));
+                    }}
+                    onBlur={() => setFieldErrors((p) => ({ ...p, password: validateStaffField("password") }))}
                     className="w-full px-3.5 py-2.5 bg-transparent text-xs sm:text-sm font-mono font-bold text-slate-900 focus:outline-none"
                   />
                   <button
                     type="button"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
                     onClick={() => setShowPassword(!showPassword)}
                     className="px-3.5 text-slate-400 hover:text-slate-600"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
+                <FieldError error={fieldErrors.password} />
                 <p className="text-[11px] text-slate-400 mt-1">
                   Staff member will sign in with their mobile number and this password.
                 </p>

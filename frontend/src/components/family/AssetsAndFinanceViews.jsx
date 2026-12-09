@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   Building2,
   Gem,
@@ -31,6 +31,16 @@ import {
   DocumentPreviewModal,
   FileUploadBox,
 } from './FamilyUI';
+import FieldError from '@/components/ui/FieldError';
+import {
+  validateName,
+  validateAddress,
+  validateNumber,
+  validateRequired,
+  validateSelect,
+  focusFirstInvalidField,
+  inputErrorBorder,
+} from '@/lib/form-validation';
 
 /* ══════════════════════════════════════════════════════════════════════════════
    E. PROPERTY MANAGEMENT
@@ -42,6 +52,8 @@ export function PropertyManagementView({ activeSubpage }) {
   const [modalOpen, setModalOpen] = useState(activeSubpage === 'family-prop-add');
   const [viewProp, setViewProp] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [errors, setErrors] = useState({});
+  const formRef = useRef(null);
 
   const blankProp = {
     familyId: data.families[0]?.id || '',
@@ -97,18 +109,32 @@ export function PropertyManagementView({ activeSubpage }) {
 
   const handleSave = (e) => {
     e.preventDefault();
+    const errs = {
+      title: validateRequired(form.title, 'Property Title'),
+      estimatedValue: validateNumber(form.estimatedValue, { required: true, min: 1, label: 'Estimated Value' }),
+      address: validateAddress(form.address, { required: true, minLength: 5, label: 'Full Property Address' }),
+    };
     const totalPct = form.owners.reduce((s, o) => s + Number(o.percentage || 0), 0);
     if (totalPct !== 100) {
-      notify(`Total ownership percentage must equal 100% (currently ${totalPct}%).`, 'error');
+      errs.owners = `Total ownership percentage must equal 100% (currently ${totalPct}%).`;
+    }
+    const filtered = Object.fromEntries(Object.entries(errs).filter(([, v]) => Boolean(v)));
+    setErrors(filtered);
+    if (Object.keys(filtered).length > 0) {
+      focusFirstInvalidField(filtered, formRef.current);
+      if (filtered.owners) notify(filtered.owners, 'error');
       return;
     }
     const payload = {
       ...form,
+      title: form.title.trim(),
+      address: form.address.trim(),
       ownershipType: form.owners.length > 1 ? 'Joint' : 'Individual',
       estimatedValue: Number(form.estimatedValue || 0),
     };
     saveCollectionItem('properties', payload, 'Property');
     setModalOpen(false);
+    setErrors({});
     if (activeSubpage === 'family-prop-add') onNavigate('family-prop-all');
   };
 
@@ -272,9 +298,9 @@ export function PropertyManagementView({ activeSubpage }) {
       <Modal
         open={modalOpen}
         title={form.id ? 'Edit Property' : 'Add Property (Individual or Joint)'}
-        onClose={() => setModalOpen(false)}
+        onClose={() => { setModalOpen(false); setErrors({}); }}
       >
-        <form onSubmit={handleSave} className="space-y-4">
+        <form ref={formRef} noValidate onSubmit={handleSave} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field label="Family" required>
               <select
@@ -308,21 +334,31 @@ export function PropertyManagementView({ activeSubpage }) {
                 <option>Agricultural Land</option>
               </select>
             </Field>
-            <Field label="Property Title" required>
+            <Field label="Property Title" required error={errors.title}>
               <input
+                name="title"
                 required
-                className={inputClass}
+                className={inputErrorBorder(errors.title, inputClass)}
                 value={form.title}
-                onChange={(e) => setForm({ ...form, title: e.target.value })}
+                onChange={(e) => {
+                  setForm({ ...form, title: e.target.value });
+                  if (errors.title) setErrors({ ...errors, title: validateRequired(e.target.value, 'Property Title') });
+                }}
+                onBlur={() => setErrors({ ...errors, title: validateRequired(form.title, 'Property Title') })}
               />
             </Field>
-            <Field label="Estimated Value (INR)" required>
+            <Field label="Estimated Value (INR)" required error={errors.estimatedValue}>
               <input
+                name="estimatedValue"
                 type="number"
                 required
-                className={inputClass}
+                className={inputErrorBorder(errors.estimatedValue, inputClass)}
                 value={form.estimatedValue}
-                onChange={(e) => setForm({ ...form, estimatedValue: e.target.value })}
+                onChange={(e) => {
+                  setForm({ ...form, estimatedValue: e.target.value });
+                  if (errors.estimatedValue) setErrors({ ...errors, estimatedValue: validateNumber(e.target.value, { required: true, min: 1, label: 'Estimated Value' }) });
+                }}
+                onBlur={() => setErrors({ ...errors, estimatedValue: validateNumber(form.estimatedValue, { required: true, min: 1, label: 'Estimated Value' }) })}
               />
             </Field>
             <Field label="Area / Dimensions">
@@ -341,12 +377,17 @@ export function PropertyManagementView({ activeSubpage }) {
               />
             </Field>
             <div className="sm:col-span-2">
-              <Field label="Full Property Address" required>
+              <Field label="Full Property Address" required error={errors.address}>
                 <input
+                  name="address"
                   required
-                  className={inputClass}
+                  className={inputErrorBorder(errors.address, inputClass)}
                   value={form.address}
-                  onChange={(e) => setForm({ ...form, address: e.target.value })}
+                  onChange={(e) => {
+                    setForm({ ...form, address: e.target.value });
+                    if (errors.address) setErrors({ ...errors, address: validateAddress(e.target.value, { required: true, minLength: 5, label: 'Full Property Address' }) });
+                  }}
+                  onBlur={() => setErrors({ ...errors, address: validateAddress(form.address, { required: true, minLength: 5, label: 'Full Property Address' }) })}
                 />
               </Field>
             </div>
@@ -433,6 +474,7 @@ export function PropertyManagementView({ activeSubpage }) {
                 )}
               </div>
             ))}
+            <FieldError error={errors.owners} />
           </div>
 
           <div className="flex justify-end gap-2">
@@ -469,6 +511,8 @@ export function GoldAssetsView({ activeSubpage }) {
   const [modalOpen, setModalOpen] = useState(activeSubpage === 'family-gold-add');
   const [viewGold, setViewGold] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [errors, setErrors] = useState({});
+  const formRef = useRef(null);
   const [form, setForm] = useState({
     familyId: data.families[0]?.id || '',
     ownerId: data.members[0]?.id || '',
@@ -505,11 +549,28 @@ export function GoldAssetsView({ activeSubpage }) {
 
   const handleSave = (e) => {
     e.preventDefault();
+    const errs = {
+      itemName: validateRequired(form.itemName, 'Item Name'),
+      weightGrams: validateNumber(form.weightGrams, { required: true, min: 0.1, label: 'Weight (grams)' }),
+      purity: validateRequired(form.purity, 'Purity'),
+      quantity: validateNumber(form.quantity, { required: false, min: 1, integer: true, label: 'Quantity' }),
+      estimatedValue: validateNumber(form.estimatedValue, { required: true, min: 1, label: 'Estimated Value' }),
+      storageDetails: validateRequired(form.storageDetails, 'Storage Details'),
+    };
+    const filtered = Object.fromEntries(Object.entries(errs).filter(([, v]) => Boolean(v)));
+    setErrors(filtered);
+    if (Object.keys(filtered).length > 0) {
+      focusFirstInvalidField(filtered, formRef.current);
+      return;
+    }
     const owner = data.members.find((m) => m.id === form.ownerId);
     saveCollectionItem(
       'goldAssets',
       {
         ...form,
+        itemName: form.itemName.trim(),
+        purity: form.purity.trim(),
+        storageDetails: form.storageDetails.trim(),
         familyId: owner?.familyId || form.familyId,
         ownerName: owner?.fullName || 'Family Member',
         weightGrams: Number(form.weightGrams || 0),
@@ -519,6 +580,7 @@ export function GoldAssetsView({ activeSubpage }) {
       'Gold Asset'
     );
     setModalOpen(false);
+    setErrors({});
     if (activeSubpage === 'family-gold-add') onNavigate('family-gold-all');
   };
 
@@ -675,8 +737,8 @@ export function GoldAssetsView({ activeSubpage }) {
         )}
       </Modal>
 
-      <Modal open={modalOpen} title={form.id ? 'Edit Gold Asset' : 'Add Gold / Valuable Asset'} onClose={() => setModalOpen(false)}>
-        <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <Modal open={modalOpen} title={form.id ? 'Edit Gold Asset' : 'Add Gold / Valuable Asset'} onClose={() => { setModalOpen(false); setErrors({}); }}>
+        <form ref={formRef} noValidate onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Field label="Owner Member" required>
             <select
               className={inputClass}
@@ -701,47 +763,71 @@ export function GoldAssetsView({ activeSubpage }) {
               <option>Silver &amp; Diamonds</option>
             </select>
           </Field>
-          <Field label="Item Name" required>
+          <Field label="Item Name" required error={errors.itemName}>
             <input
+              name="itemName"
               required
-              className={inputClass}
+              className={inputErrorBorder(errors.itemName, inputClass)}
               value={form.itemName}
-              onChange={(e) => setForm({ ...form, itemName: e.target.value })}
+              onChange={(e) => {
+                setForm({ ...form, itemName: e.target.value });
+                if (errors.itemName) setErrors({ ...errors, itemName: validateRequired(e.target.value, 'Item Name') });
+              }}
+              onBlur={() => setErrors({ ...errors, itemName: validateRequired(form.itemName, 'Item Name') })}
             />
           </Field>
-          <Field label="Weight (grams)" required>
+          <Field label="Weight (grams)" required error={errors.weightGrams}>
             <input
+              name="weightGrams"
               type="number"
               required
-              className={inputClass}
+              className={inputErrorBorder(errors.weightGrams, inputClass)}
               value={form.weightGrams}
-              onChange={(e) => setForm({ ...form, weightGrams: e.target.value })}
+              onChange={(e) => {
+                setForm({ ...form, weightGrams: e.target.value });
+                if (errors.weightGrams) setErrors({ ...errors, weightGrams: validateNumber(e.target.value, { required: true, min: 0.1, label: 'Weight (grams)' }) });
+              }}
+              onBlur={() => setErrors({ ...errors, weightGrams: validateNumber(form.weightGrams, { required: true, min: 0.1, label: 'Weight (grams)' }) })}
             />
           </Field>
-          <Field label="Purity" required>
+          <Field label="Purity" required error={errors.purity}>
             <input
+              name="purity"
               required
-              className={inputClass}
+              className={inputErrorBorder(errors.purity, inputClass)}
               value={form.purity}
-              onChange={(e) => setForm({ ...form, purity: e.target.value })}
+              onChange={(e) => {
+                setForm({ ...form, purity: e.target.value });
+                if (errors.purity) setErrors({ ...errors, purity: validateRequired(e.target.value, 'Purity') });
+              }}
+              onBlur={() => setErrors({ ...errors, purity: validateRequired(form.purity, 'Purity') })}
             />
           </Field>
-          <Field label="Quantity">
+          <Field label="Quantity" error={errors.quantity}>
             <input
+              name="quantity"
               type="number"
               min="1"
-              className={inputClass}
+              className={inputErrorBorder(errors.quantity, inputClass)}
               value={form.quantity}
-              onChange={(e) => setForm({ ...form, quantity: e.target.value })}
+              onChange={(e) => {
+                setForm({ ...form, quantity: e.target.value });
+                if (errors.quantity) setErrors({ ...errors, quantity: validateNumber(e.target.value, { required: false, min: 1, integer: true, label: 'Quantity' }) });
+              }}
             />
           </Field>
-          <Field label="Estimated Value (INR)" required>
+          <Field label="Estimated Value (INR)" required error={errors.estimatedValue}>
             <input
+              name="estimatedValue"
               type="number"
               required
-              className={inputClass}
+              className={inputErrorBorder(errors.estimatedValue, inputClass)}
               value={form.estimatedValue}
-              onChange={(e) => setForm({ ...form, estimatedValue: e.target.value })}
+              onChange={(e) => {
+                setForm({ ...form, estimatedValue: e.target.value });
+                if (errors.estimatedValue) setErrors({ ...errors, estimatedValue: validateNumber(e.target.value, { required: true, min: 1, label: 'Estimated Value' }) });
+              }}
+              onBlur={() => setErrors({ ...errors, estimatedValue: validateNumber(form.estimatedValue, { required: true, min: 1, label: 'Estimated Value' }) })}
             />
           </Field>
           <Field label="Purchase Date">
@@ -770,12 +856,17 @@ export function GoldAssetsView({ activeSubpage }) {
             </select>
           </Field>
           <div className="sm:col-span-2">
-            <Field label="Storage Details (Branch / Locker No. / Safe Location)" required>
+            <Field label="Storage Details (Branch / Locker No. / Safe Location)" required error={errors.storageDetails}>
               <input
+                name="storageDetails"
                 required
-                className={inputClass}
+                className={inputErrorBorder(errors.storageDetails, inputClass)}
                 value={form.storageDetails}
-                onChange={(e) => setForm({ ...form, storageDetails: e.target.value })}
+                onChange={(e) => {
+                  setForm({ ...form, storageDetails: e.target.value });
+                  if (errors.storageDetails) setErrors({ ...errors, storageDetails: validateRequired(e.target.value, 'Storage Details') });
+                }}
+                onBlur={() => setErrors({ ...errors, storageDetails: validateRequired(form.storageDetails, 'Storage Details') })}
               />
             </Field>
           </div>
@@ -844,13 +935,31 @@ export function FinancialManagementView({ activeSubpage }) {
     return matchesSearch && matchesCat;
   });
 
+  const [errors, setErrors] = useState({});
+  const formRef = useRef(null);
+
   const handleSave = (e) => {
     e.preventDefault();
+    const errs = {
+      institution: validateRequired(form.institution, 'Institution / Bank / Fund'),
+      accountNumber: validateRequired(form.accountNumber, 'Account / Folio No.'),
+      balanceOrValue: validateNumber(form.balanceOrValue, { required: true, min: 0, label: 'Balance / Value' }),
+      nomineeName: validateName(form.nomineeName, { required: true, label: 'Nominee Name' }),
+    };
+    const filtered = Object.fromEntries(Object.entries(errs).filter(([, v]) => Boolean(v)));
+    setErrors(filtered);
+    if (Object.keys(filtered).length > 0) {
+      focusFirstInvalidField(filtered, formRef.current);
+      return;
+    }
     const mem = data.members.find((m) => m.id === form.memberId);
     saveCollectionItem(
       'financials',
       {
         ...form,
+        institution: form.institution.trim(),
+        accountNumber: form.accountNumber.trim(),
+        nomineeName: form.nomineeName.trim(),
         familyId: mem?.familyId || data.families[0]?.id,
         memberName: mem?.fullName || 'Member',
         balanceOrValue: Number(form.balanceOrValue || 0),
@@ -858,6 +967,7 @@ export function FinancialManagementView({ activeSubpage }) {
       'Financial Record'
     );
     setModalOpen(false);
+    setErrors({});
   };
 
   return (
@@ -958,8 +1068,8 @@ export function FinancialManagementView({ activeSubpage }) {
         </div>
       )}
 
-      <Modal open={modalOpen} title={form.id ? 'Edit Financial Record' : 'Add Financial Record'} onClose={() => setModalOpen(false)}>
-        <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <Modal open={modalOpen} title={form.id ? 'Edit Financial Record' : 'Add Financial Record'} onClose={() => { setModalOpen(false); setErrors({}); }}>
+        <form ref={formRef} noValidate onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Field label="Account Holder" required>
             <select className={inputClass} value={form.memberId} onChange={(e) => setForm({ ...form, memberId: e.target.value })}>
               {data.members.map((m) => (
@@ -979,20 +1089,32 @@ export function FinancialManagementView({ activeSubpage }) {
               <option>Loans &amp; Liabilities</option>
             </select>
           </Field>
-          <Field label="Institution / Bank / Fund" required>
-            <input required className={inputClass} value={form.institution} onChange={(e) => setForm({ ...form, institution: e.target.value })} />
+          <Field label="Institution / Bank / Fund" required error={errors.institution}>
+            <input name="institution" required className={inputErrorBorder(errors.institution, inputClass)} value={form.institution} onChange={(e) => {
+              setForm({ ...form, institution: e.target.value });
+              if (errors.institution) setErrors({ ...errors, institution: validateRequired(e.target.value, 'Institution / Bank / Fund') });
+            }} onBlur={() => setErrors({ ...errors, institution: validateRequired(form.institution, 'Institution / Bank / Fund') })} />
           </Field>
-          <Field label="Account / Folio No." required>
-            <input required className={inputClass} value={form.accountNumber} onChange={(e) => setForm({ ...form, accountNumber: e.target.value })} />
+          <Field label="Account / Folio No." required error={errors.accountNumber}>
+            <input name="accountNumber" required className={inputErrorBorder(errors.accountNumber, inputClass)} value={form.accountNumber} onChange={(e) => {
+              setForm({ ...form, accountNumber: e.target.value });
+              if (errors.accountNumber) setErrors({ ...errors, accountNumber: validateRequired(e.target.value, 'Account / Folio No.') });
+            }} onBlur={() => setErrors({ ...errors, accountNumber: validateRequired(form.accountNumber, 'Account / Folio No.') })} />
           </Field>
-          <Field label="Balance / Value (INR)" required>
-            <input type="number" required className={inputClass} value={form.balanceOrValue} onChange={(e) => setForm({ ...form, balanceOrValue: e.target.value })} />
+          <Field label="Balance / Value (INR)" required error={errors.balanceOrValue}>
+            <input name="balanceOrValue" type="number" required className={inputErrorBorder(errors.balanceOrValue, inputClass)} value={form.balanceOrValue} onChange={(e) => {
+              setForm({ ...form, balanceOrValue: e.target.value });
+              if (errors.balanceOrValue) setErrors({ ...errors, balanceOrValue: validateNumber(e.target.value, { required: true, min: 0, label: 'Balance / Value' }) });
+            }} onBlur={() => setErrors({ ...errors, balanceOrValue: validateNumber(form.balanceOrValue, { required: true, min: 0, label: 'Balance / Value' }) })} />
           </Field>
           <Field label="Interest / Return">
             <input className={inputClass} placeholder="e.g. 7.5% p.a." value={form.interestOrReturn} onChange={(e) => setForm({ ...form, interestOrReturn: e.target.value })} />
           </Field>
-          <Field label="Nominee Name" required>
-            <input required className={inputClass} value={form.nomineeName} onChange={(e) => setForm({ ...form, nomineeName: e.target.value })} />
+          <Field label="Nominee Name" required error={errors.nomineeName}>
+            <input name="nomineeName" required className={inputErrorBorder(errors.nomineeName, inputClass)} value={form.nomineeName} onChange={(e) => {
+              setForm({ ...form, nomineeName: e.target.value });
+              if (errors.nomineeName) setErrors({ ...errors, nomineeName: validateName(e.target.value, { required: true, label: 'Nominee Name' }) });
+            }} onBlur={() => setErrors({ ...errors, nomineeName: validateName(form.nomineeName, { required: true, label: 'Nominee Name' }) })} />
           </Field>
           <Field label="Nominee Relation">
             <select className={inputClass} value={form.nomineeRelation} onChange={(e) => setForm({ ...form, nomineeRelation: e.target.value })}>
@@ -1065,13 +1187,34 @@ export function InsuranceManagementView({ activeSubpage }) {
     return matchesSearch && matchesCat;
   });
 
+  const [errors, setErrors] = useState({});
+  const formRef = useRef(null);
+
   const handleSave = (e) => {
     e.preventDefault();
+    const errs = {
+      provider: validateRequired(form.provider, 'Provider'),
+      planName: validateRequired(form.planName, 'Plan Name'),
+      policyNumber: validateRequired(form.policyNumber, 'Policy Number'),
+      sumAssured: validateNumber(form.sumAssured, { required: true, min: 1, label: 'Sum Assured' }),
+      premiumAmount: validateNumber(form.premiumAmount, { required: true, min: 1, label: 'Premium Amount' }),
+      nextDueDate: validateRequired(form.nextDueDate, 'Next Due Date'),
+      nomineeName: validateName(form.nomineeName, { required: false, label: 'Nominee Name' }),
+    };
+    const filtered = Object.fromEntries(Object.entries(errs).filter(([, v]) => Boolean(v)));
+    setErrors(filtered);
+    if (Object.keys(filtered).length > 0) {
+      focusFirstInvalidField(filtered, formRef.current);
+      return;
+    }
     const mem = data.members.find((m) => m.id === form.memberId);
     saveCollectionItem(
       'insurances',
       {
         ...form,
+        provider: form.provider.trim(),
+        planName: form.planName.trim(),
+        policyNumber: form.policyNumber.trim(),
         familyId: mem?.familyId || data.families[0]?.id,
         memberName: mem?.fullName || 'Member',
         sumAssured: Number(form.sumAssured || 0),
@@ -1080,6 +1223,7 @@ export function InsuranceManagementView({ activeSubpage }) {
       'Insurance Policy'
     );
     setModalOpen(false);
+    setErrors({});
     if (activeSubpage === 'family-ins-add') onNavigate('family-ins-all');
   };
 
@@ -1198,8 +1342,8 @@ export function InsuranceManagementView({ activeSubpage }) {
         </div>
       )}
 
-      <Modal open={modalOpen} title={form.id ? 'Edit Insurance Policy' : 'Add New Policy'} onClose={() => setModalOpen(false)}>
-        <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <Modal open={modalOpen} title={form.id ? 'Edit Insurance Policy' : 'Add New Policy'} onClose={() => { setModalOpen(false); setErrors({}); }}>
+        <form ref={formRef} noValidate onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Field label="Insured Member" required>
             <select className={inputClass} value={form.memberId} onChange={(e) => setForm({ ...form, memberId: e.target.value })}>
               {data.members.map((m) => (
@@ -1216,26 +1360,47 @@ export function InsuranceManagementView({ activeSubpage }) {
               <option>Health Insurance</option>
             </select>
           </Field>
-          <Field label="Provider" required>
-            <input required className={inputClass} value={form.provider} onChange={(e) => setForm({ ...form, provider: e.target.value })} />
+          <Field label="Provider" required error={errors.provider}>
+            <input name="provider" required className={inputErrorBorder(errors.provider, inputClass)} value={form.provider} onChange={(e) => {
+              setForm({ ...form, provider: e.target.value });
+              if (errors.provider) setErrors({ ...errors, provider: validateRequired(e.target.value, 'Provider') });
+            }} onBlur={() => setErrors({ ...errors, provider: validateRequired(form.provider, 'Provider') })} />
           </Field>
-          <Field label="Plan Name" required>
-            <input required className={inputClass} value={form.planName} onChange={(e) => setForm({ ...form, planName: e.target.value })} />
+          <Field label="Plan Name" required error={errors.planName}>
+            <input name="planName" required className={inputErrorBorder(errors.planName, inputClass)} value={form.planName} onChange={(e) => {
+              setForm({ ...form, planName: e.target.value });
+              if (errors.planName) setErrors({ ...errors, planName: validateRequired(e.target.value, 'Plan Name') });
+            }} onBlur={() => setErrors({ ...errors, planName: validateRequired(form.planName, 'Plan Name') })} />
           </Field>
-          <Field label="Policy Number" required>
-            <input required className={inputClass} value={form.policyNumber} onChange={(e) => setForm({ ...form, policyNumber: e.target.value })} />
+          <Field label="Policy Number" required error={errors.policyNumber}>
+            <input name="policyNumber" required className={inputErrorBorder(errors.policyNumber, inputClass)} value={form.policyNumber} onChange={(e) => {
+              setForm({ ...form, policyNumber: e.target.value });
+              if (errors.policyNumber) setErrors({ ...errors, policyNumber: validateRequired(e.target.value, 'Policy Number') });
+            }} onBlur={() => setErrors({ ...errors, policyNumber: validateRequired(form.policyNumber, 'Policy Number') })} />
           </Field>
-          <Field label="Sum Assured (INR)" required>
-            <input type="number" required className={inputClass} value={form.sumAssured} onChange={(e) => setForm({ ...form, sumAssured: e.target.value })} />
+          <Field label="Sum Assured (INR)" required error={errors.sumAssured}>
+            <input name="sumAssured" type="number" required className={inputErrorBorder(errors.sumAssured, inputClass)} value={form.sumAssured} onChange={(e) => {
+              setForm({ ...form, sumAssured: e.target.value });
+              if (errors.sumAssured) setErrors({ ...errors, sumAssured: validateNumber(e.target.value, { required: true, min: 1, label: 'Sum Assured' }) });
+            }} onBlur={() => setErrors({ ...errors, sumAssured: validateNumber(form.sumAssured, { required: true, min: 1, label: 'Sum Assured' }) })} />
           </Field>
-          <Field label="Premium Amount (INR)" required>
-            <input type="number" required className={inputClass} value={form.premiumAmount} onChange={(e) => setForm({ ...form, premiumAmount: e.target.value })} />
+          <Field label="Premium Amount (INR)" required error={errors.premiumAmount}>
+            <input name="premiumAmount" type="number" required className={inputErrorBorder(errors.premiumAmount, inputClass)} value={form.premiumAmount} onChange={(e) => {
+              setForm({ ...form, premiumAmount: e.target.value });
+              if (errors.premiumAmount) setErrors({ ...errors, premiumAmount: validateNumber(e.target.value, { required: true, min: 1, label: 'Premium Amount' }) });
+            }} onBlur={() => setErrors({ ...errors, premiumAmount: validateNumber(form.premiumAmount, { required: true, min: 1, label: 'Premium Amount' }) })} />
           </Field>
-          <Field label="Next Due Date" required>
-            <input type="date" required className={inputClass} value={form.nextDueDate} onChange={(e) => setForm({ ...form, nextDueDate: e.target.value })} />
+          <Field label="Next Due Date" required error={errors.nextDueDate}>
+            <input name="nextDueDate" type="date" required className={inputErrorBorder(errors.nextDueDate, inputClass)} value={form.nextDueDate} onChange={(e) => {
+              setForm({ ...form, nextDueDate: e.target.value });
+              setErrors({ ...errors, nextDueDate: validateRequired(e.target.value, 'Next Due Date') });
+            }} onBlur={() => setErrors({ ...errors, nextDueDate: validateRequired(form.nextDueDate, 'Next Due Date') })} />
           </Field>
-          <Field label="Nominee Name">
-            <input className={inputClass} value={form.nomineeName} onChange={(e) => setForm({ ...form, nomineeName: e.target.value })} />
+          <Field label="Nominee Name" error={errors.nomineeName}>
+            <input name="nomineeName" className={inputErrorBorder(errors.nomineeName, inputClass)} value={form.nomineeName} onChange={(e) => {
+              setForm({ ...form, nomineeName: e.target.value });
+              if (errors.nomineeName) setErrors({ ...errors, nomineeName: validateName(e.target.value, { required: false, label: 'Nominee Name' }) });
+            }} onBlur={() => setErrors({ ...errors, nomineeName: validateName(form.nomineeName, { required: false, label: 'Nominee Name' }) })} />
           </Field>
           <Field label="Nominee Relation">
             <select className={inputClass} value={form.nomineeRelation} onChange={(e) => setForm({ ...form, nomineeRelation: e.target.value })}>
@@ -1307,13 +1472,27 @@ export function DocumentsManagementView({ activeSubpage, customTitle }) {
     return matchesSearch && matchesCat;
   });
 
+  const [errors, setErrors] = useState({});
+  const formRef = useRef(null);
+
   const handleSave = (e) => {
     e.preventDefault();
+    const errs = {
+      title: validateRequired(form.title, 'Document Title'),
+      fileName: validateRequired(form.fileName, 'Document File'),
+    };
+    const filtered = Object.fromEntries(Object.entries(errs).filter(([, v]) => Boolean(v)));
+    setErrors(filtered);
+    if (Object.keys(filtered).length > 0) {
+      focusFirstInvalidField(filtered, formRef.current);
+      return;
+    }
     const mem = data.members.find((m) => m.id === form.memberId);
     saveCollectionItem(
       'documents',
       {
         ...form,
+        title: form.title.trim(),
         familyId: mem?.familyId || data.families[0]?.id,
         memberName: mem?.fullName || 'Member',
         uploadedAt: new Date().toISOString().slice(0, 10),
@@ -1323,6 +1502,7 @@ export function DocumentsManagementView({ activeSubpage, customTitle }) {
       'Document'
     );
     setModalOpen(false);
+    setErrors({});
   };
 
   return (
@@ -1401,8 +1581,8 @@ export function DocumentsManagementView({ activeSubpage, customTitle }) {
         </div>
       )}
 
-      <Modal open={modalOpen} title="Upload Document to Family Vault" onClose={() => setModalOpen(false)}>
-        <form onSubmit={handleSave} className="space-y-4">
+      <Modal open={modalOpen} title="Upload Document to Family Vault" onClose={() => { setModalOpen(false); setErrors({}); }}>
+        <form ref={formRef} noValidate onSubmit={handleSave} className="space-y-4">
           <Field label="Associated Member" required>
             <select className={inputClass} value={form.memberId} onChange={(e) => setForm({ ...form, memberId: e.target.value })}>
               {data.members.map((m) => (
@@ -1422,16 +1602,20 @@ export function DocumentsManagementView({ activeSubpage, customTitle }) {
               <option>Other Documents</option>
             </select>
           </Field>
-          <Field label="Document Title" required>
-            <input required className={inputClass} placeholder="e.g. Passport / Sale Deed" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+          <Field label="Document Title" required error={errors.title}>
+            <input name="title" required className={inputErrorBorder(errors.title, inputClass)} placeholder="e.g. Passport / Sale Deed" value={form.title} onChange={(e) => {
+              setForm({ ...form, title: e.target.value });
+              if (errors.title) setErrors({ ...errors, title: validateRequired(e.target.value, 'Document Title') });
+            }} onBlur={() => setErrors({ ...errors, title: validateRequired(form.title, 'Document Title') })} />
           </Field>
-          <Field label="Choose File" required>
+          <Field label="Choose File" required error={errors.fileName}>
             <FileUploadBox
               label="Browse PDF or Image"
               currentName={form.fileName}
-              onFileSelected={({ fileName, fileSize, dataUrl }) =>
-                setForm({ ...form, fileName, fileSize, previewUrl: dataUrl })
-              }
+              onFileSelected={({ fileName, fileSize, dataUrl }) => {
+                setForm({ ...form, fileName, fileSize, previewUrl: dataUrl });
+                setErrors({ ...errors, fileName: '' });
+              }}
             />
           </Field>
           <div className="flex justify-end gap-2 pt-2">
@@ -1487,6 +1671,8 @@ export function LegalNomineeView({ activeSubpage }) {
     willLocation: '',
     notes: '',
   });
+  const [errors, setErrors] = useState({});
+  const formRef = useRef(null);
 
   if (activeSubpage === 'family-legal-docs') {
     return <DocumentsManagementView activeSubpage="family-docs-legal" customTitle="Legal Documents & Will Vault" />;
@@ -1507,11 +1693,24 @@ export function LegalNomineeView({ activeSubpage }) {
 
   const handleSave = (e) => {
     e.preventDefault();
+    const errs = {
+      nomineeName: validateName(form.nomineeName, { required: true, label: 'Nominee / Heir Name' }),
+      sharePercentage: validateNumber(form.sharePercentage, { required: true, min: 1, max: 100, label: 'Share %' }),
+      linkedAsset: validateRequired(form.linkedAsset, 'Linked Assets / Policies'),
+    };
+    const filtered = Object.fromEntries(Object.entries(errs).filter(([, v]) => Boolean(v)));
+    setErrors(filtered);
+    if (Object.keys(filtered).length > 0) {
+      focusFirstInvalidField(filtered, formRef.current);
+      return;
+    }
     const mem = data.members.find((m) => m.id === form.memberId);
     saveCollectionItem(
       'legalNominees',
       {
         ...form,
+        nomineeName: form.nomineeName.trim(),
+        linkedAsset: form.linkedAsset.trim(),
         familyId: mem?.familyId || data.families[0]?.id,
         memberName: mem?.fullName || 'Member',
         sharePercentage: Number(form.sharePercentage || 100),
@@ -1519,6 +1718,7 @@ export function LegalNomineeView({ activeSubpage }) {
       'Legal & Nominee Record'
     );
     setModalOpen(false);
+    setErrors({});
   };
 
   return (
@@ -1610,8 +1810,8 @@ export function LegalNomineeView({ activeSubpage }) {
         </div>
       )}
 
-      <Modal open={modalOpen} title={form.id ? 'Edit Legal / Nominee Record' : 'Add Nominee / Will / Guardian'} onClose={() => setModalOpen(false)}>
-        <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <Modal open={modalOpen} title={form.id ? 'Edit Legal / Nominee Record' : 'Add Nominee / Will / Guardian'} onClose={() => { setModalOpen(false); setErrors({}); }}>
+        <form ref={formRef} noValidate onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Field label="Family Member" required>
             <select className={inputClass} value={form.memberId} onChange={(e) => setForm({ ...form, memberId: e.target.value })}>
               {data.members.map((m) => (
@@ -1629,8 +1829,11 @@ export function LegalNomineeView({ activeSubpage }) {
               <option>Guardian Details</option>
             </select>
           </Field>
-          <Field label="Nominee / Heir Name" required>
-            <input required className={inputClass} value={form.nomineeName} onChange={(e) => setForm({ ...form, nomineeName: e.target.value })} />
+          <Field label="Nominee / Heir Name" required error={errors.nomineeName}>
+            <input name="nomineeName" required className={inputErrorBorder(errors.nomineeName, inputClass)} value={form.nomineeName} onChange={(e) => {
+              setForm({ ...form, nomineeName: e.target.value });
+              if (errors.nomineeName) setErrors({ ...errors, nomineeName: validateName(e.target.value, { required: true, label: 'Nominee / Heir Name' }) });
+            }} onBlur={() => setErrors({ ...errors, nomineeName: validateName(form.nomineeName, { required: true, label: 'Nominee / Heir Name' }) })} />
           </Field>
           <Field label="Relationship">
             <select className={inputClass} value={form.relationship} onChange={(e) => setForm({ ...form, relationship: e.target.value })}>
@@ -1641,15 +1844,21 @@ export function LegalNomineeView({ activeSubpage }) {
               ))}
             </select>
           </Field>
-          <Field label="Share %">
-            <input type="number" min="1" max="100" className={inputClass} value={form.sharePercentage} onChange={(e) => setForm({ ...form, sharePercentage: e.target.value })} />
+          <Field label="Share %" error={errors.sharePercentage}>
+            <input name="sharePercentage" type="number" min="1" max="100" className={inputErrorBorder(errors.sharePercentage, inputClass)} value={form.sharePercentage} onChange={(e) => {
+              setForm({ ...form, sharePercentage: e.target.value });
+              if (errors.sharePercentage) setErrors({ ...errors, sharePercentage: validateNumber(e.target.value, { required: true, min: 1, max: 100, label: 'Share %' }) });
+            }} />
           </Field>
           <Field label="Guardian Name (for Minor)">
             <input className={inputClass} value={form.guardianName} onChange={(e) => setForm({ ...form, guardianName: e.target.value })} />
           </Field>
           <div className="sm:col-span-2">
-            <Field label="Linked Assets / Policies" required>
-              <input required className={inputClass} value={form.linkedAsset} onChange={(e) => setForm({ ...form, linkedAsset: e.target.value })} />
+            <Field label="Linked Assets / Policies" required error={errors.linkedAsset}>
+              <input name="linkedAsset" required className={inputErrorBorder(errors.linkedAsset, inputClass)} value={form.linkedAsset} onChange={(e) => {
+                setForm({ ...form, linkedAsset: e.target.value });
+                if (errors.linkedAsset) setErrors({ ...errors, linkedAsset: validateRequired(e.target.value, 'Linked Assets / Policies') });
+              }} onBlur={() => setErrors({ ...errors, linkedAsset: validateRequired(form.linkedAsset, 'Linked Assets / Policies') })} />
             </Field>
           </div>
           <Field label="Will Status">

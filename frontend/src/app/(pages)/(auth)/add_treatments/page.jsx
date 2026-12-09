@@ -24,6 +24,8 @@ import {
   X,
 } from "lucide-react";
 import { saveAdminRecord } from "@/lib/admin-save";
+import FieldError from "@/components/ui/FieldError";
+import { validateRequired, focusFirstInvalidField, inputErrorBorder } from "@/lib/form-validation";
 
 // ─── Reusable Tag Input Component ───────────────────────────────────────────
 // Supports typing + Enter, comma-separated paste, and × to remove tags.
@@ -174,6 +176,8 @@ export default function TreatmentAdminForm() {
   const initialForm = useRef(formData);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [message, setMessage] = useState({ type: "", text: "" });
+  const [fieldErrors, setFieldErrors] = useState({});
+  const formRef = useRef(null);
 
   // ── Array helpers (kept exactly as original) ────────────────────────────
   const addArrayItem = (field, defaultValue = "") => {
@@ -228,13 +232,29 @@ export default function TreatmentAdminForm() {
   const handleNameChange = (e) => {
     const name = e.target.value;
     setFormData((prev) => ({ ...prev, name, slug: generateSlug(name) }));
+    if (fieldErrors.name) {
+      setFieldErrors((p) => ({ ...p, name: validateRequired(name, "Treatment name") }));
+    }
+    if (fieldErrors.slug) {
+      setFieldErrors((p) => ({ ...p, slug: validateRequired(generateSlug(name), "URL slug") }));
+    }
   };
 
   const handleSubmit = async (e, createNext = false) => {
-    e.preventDefault();
+    e?.preventDefault();
     if (isSubmitting) return;
-    if (!formData.name.trim() || !formData.slug.trim() || !formData.comes_in.trim()) {
-      setMessage({ type: 'error', text: 'Treatment name, slug and category (Comes In) are required.' }); setCurrentStep(1); return;
+    const errs = {
+      name: validateRequired(formData.name, "Treatment name"),
+      slug: validateRequired(formData.slug, "URL slug"),
+      comes_in: validateRequired(formData.comes_in, "Category"),
+    };
+    const filtered = Object.fromEntries(Object.entries(errs).filter(([, v]) => Boolean(v)));
+    setFieldErrors(filtered);
+    if (Object.keys(filtered).length > 0) {
+      setMessage({ type: 'error', text: Object.values(filtered)[0] });
+      setCurrentStep(1);
+      setTimeout(() => focusFirstInvalidField(filtered, formRef.current), 30);
+      return;
     }
     setIsSubmitting(true);
     setMessage({ type: "", text: "" });
@@ -242,7 +262,7 @@ export default function TreatmentAdminForm() {
       const record = await saveAdminRecord('/admin/create', '/admin', savedId, { ...formData, specialty_id: formData.specialty_id || null });
       setSavedId(record.id);
       setMessage({ type: "success", text: "Treatment saved successfully!" });
-      if (createNext) { setSavedId(null); setFormData(structuredClone(initialForm.current)); setCurrentStep(1); }
+      if (createNext) { setSavedId(null); setFormData(structuredClone(initialForm.current)); setFieldErrors({}); setCurrentStep(1); }
     } catch (error) {
       setMessage({
         type: "error",
@@ -334,6 +354,8 @@ export default function TreatmentAdminForm() {
 
         {/* Form */}
         <form
+          ref={formRef}
+          noValidate
           onSubmit={handleSubmit}
           onKeyDown={(e) => {
             if (e.key === "Enter") e.preventDefault();
@@ -357,27 +379,34 @@ export default function TreatmentAdminForm() {
                   Treatment Name <span className="text-red-500">*</span>
                 </label>
                 <input
+                  name="name"
                   type="text"
                   value={formData.name}
                   onChange={handleNameChange}
-                  className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+                  onBlur={() => setFieldErrors((p) => ({ ...p, name: validateRequired(formData.name, "Treatment name") }))}
+                  className={inputErrorBorder(fieldErrors.name, "w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all")}
                   placeholder="e.g., Total Knee Replacement (TKR)"
                 />
+                <FieldError error={fieldErrors.name} />
               </div>
 
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-2">
-                  URL Slug (Auto-generated)
+                  URL Slug (Auto-generated) <span className="text-red-500">*</span>
                 </label>
                 <input
+                  name="slug"
                   type="text"
                   value={formData.slug}
-                  onChange={(e) =>
-                    setFormData((prev) => ({ ...prev, slug: e.target.value }))
-                  }
-                  className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg bg-gray-50 outline-none"
+                  onChange={(e) => {
+                    setFormData((prev) => ({ ...prev, slug: e.target.value }));
+                    if (fieldErrors.slug) setFieldErrors((p) => ({ ...p, slug: validateRequired(e.target.value, "URL slug") }));
+                  }}
+                  onBlur={() => setFieldErrors((p) => ({ ...p, slug: validateRequired(formData.slug, "URL slug") }))}
+                  className={inputErrorBorder(fieldErrors.slug, "w-full px-4 py-3 border-2 border-gray-300 rounded-lg bg-gray-50 outline-none")}
                   placeholder="total-knee-replacement-tkr"
                 />
+                <FieldError error={fieldErrors.slug} />
               </div>
 
               <div>
@@ -456,17 +485,23 @@ export default function TreatmentAdminForm() {
                   <span className="text-red-500">*</span>
                 </label>
                 <input
+                  name="comes_in"
                   type="text"
                   value={formData.comes_in}
-                  onChange={(e) =>
+                  onChange={(e) => {
                     setFormData((prev) => ({
                       ...prev,
                       comes_in: e.target.value,
-                    }))
-                  }
-                  className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+                    }));
+                    if (fieldErrors.comes_in) {
+                      setFieldErrors((p) => ({ ...p, comes_in: validateRequired(e.target.value, "Category") }));
+                    }
+                  }}
+                  onBlur={() => setFieldErrors((p) => ({ ...p, comes_in: validateRequired(formData.comes_in, "Category") }))}
+                  className={inputErrorBorder(fieldErrors.comes_in, "w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all")}
                   placeholder="e.g., Surgery, Kidney Store, etc."
                 />
+                <FieldError error={fieldErrors.comes_in} />
               </div>
 
               <div className="mt-8">

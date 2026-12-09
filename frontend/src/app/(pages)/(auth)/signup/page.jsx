@@ -1,8 +1,17 @@
 
 'use client';
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import Link from 'next/link';
 import axios from 'axios';
+import {
+  validateName,
+  validateMobile,
+  validateEmail,
+  validatePassword,
+  validateConfirmPassword,
+  sanitizePhoneInput,
+  focusFirstInvalidField,
+} from '@/lib/form-validation';
 
 export default function SignupPage() {
   const [formData, setFormData] = useState({
@@ -22,30 +31,26 @@ export default function SignupPage() {
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [accountType, setAccountType] = useState('patient');
   const [staffRole, setStaffRole] = useState('laboratory');
+  const formRef = useRef(null);
 
   // Configure axios to send cookies with requests
   axios.defaults.withCredentials = true;
 
-  // Validation functions
-  const validateEmail = (email) => {
-    const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-    return emailRegex.test((email || '').trim());
-  };
-
-  const validatePhone = (phone) => {
-    const clean = (phone || '').replace(/\D/g, '');
-    return /^[6-9]\d{9}$/.test(clean);
-  };
-
-  const validatePassword = (password) => {
-    // At least 8 characters, 1 uppercase, 1 lowercase, 1 number
-    const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/;
-    return passwordRegex.test(password);
-  };
-
-  const validateName = (name) => {
-    const trimmed = (name || '').trim();
-    return /^[a-zA-Z\s]{2,50}$/.test(trimmed);
+  const validateSingleField = (field, values = formData) => {
+    switch (field) {
+      case 'name':
+        return validateName(values.name, { required: true, label: 'Name' });
+      case 'email':
+        return validateEmail(values.email, { required: false, label: 'Email address' });
+      case 'phone':
+        return validateMobile(values.phone, { required: true, label: 'Mobile number' });
+      case 'password':
+        return validatePassword(values.password, { required: true, requireComplexity: true, label: 'Password' });
+      case 'confirmPassword':
+        return validateConfirmPassword(values.password, values.confirmPassword, { required: true });
+      default:
+        return '';
+    }
   };
 
   // Handle input change
@@ -53,37 +58,21 @@ export default function SignupPage() {
     const { name, value } = e.target;
     let formattedValue = value;
 
-    if (name === 'name') {
-      // Limitation: Name should only accept alphabets and spaces
-      formattedValue = value.replace(/[^a-zA-Z\s]/g, '');
-    } else if (name === 'phone') {
-      // Limitation: Phone should only accept digits, max 10 digits
-      const digitsOnly = value.replace(/\D/g, '').slice(0, 10);
-      formattedValue = digitsOnly;
-
-      if (digitsOnly.length > 0 && !/^[6-9]/.test(digitsOnly)) {
-        setFieldErrors(prev => ({
-          ...prev,
-          phone: 'Invalid number: Mobile number must start with 6, 7, 8, or 9'
-        }));
-      } else {
-        setFieldErrors(prev => ({
-          ...prev,
-          phone: ''
-        }));
-      }
+    if (name === 'phone') {
+      formattedValue = sanitizePhoneInput(value, { allowInternational: false });
     }
 
-    setFormData(prev => ({
-      ...prev,
-      [name]: formattedValue
-    }));
+    const updated = { ...formData, [name]: formattedValue };
+    setFormData(updated);
 
-    // Clear field error when user types (for non-phone fields)
-    if (name !== 'phone' && fieldErrors[name]) {
+    if (fieldErrors[name]) {
+      const nextErr = validateSingleField(name, updated);
+      setFieldErrors(prev => ({ ...prev, [name]: nextErr }));
+    }
+    if (name === 'password' && fieldErrors.confirmPassword && updated.confirmPassword) {
       setFieldErrors(prev => ({
         ...prev,
-        [name]: ''
+        confirmPassword: validateConfirmPassword(updated.password, updated.confirmPassword, { required: true }),
       }));
     }
     setError('');
@@ -91,84 +80,26 @@ export default function SignupPage() {
 
   // Handle input blur for real-time validation
   const handleBlur = (field) => {
-    const errors = {};
-
-    switch (field) {
-      case 'name':
-        if (!formData.name || !formData.name.trim()) {
-          errors.name = 'Please enter your full name';
-        } else if (!validateName(formData.name)) {
-          errors.name = 'Name must contain only alphabets (at least 2 characters)';
-        }
-        break;
-      case 'email':
-        if (formData.email && formData.email.trim()) {
-          if (!validateEmail(formData.email)) {
-            errors.email = 'Please enter a valid email format (e.g. name@example.com)';
-          }
-        }
-        break;
-      case 'phone':
-        if (!formData.phone) {
-          errors.phone = 'Please enter your 10-digit mobile number';
-        } else if (!/^[6-9]/.test(formData.phone)) {
-          errors.phone = 'Invalid Number: Fill the valid number';
-        } else if (formData.phone.length !== 10) {
-          errors.phone = 'Mobile number must be exactly 10 digits';
-        }
-        break;
-      case 'password':
-        if (formData.password && !validatePassword(formData.password)) {
-          errors.password = 'Password must be at least 8 characters with uppercase, lowercase, and number';
-        }
-        break;
-      case 'confirmPassword':
-        if (formData.confirmPassword && formData.password !== formData.confirmPassword) {
-          errors.confirmPassword = 'Passwords do not match';
-        }
-        break;
-      default:
-        break;
-    }
-
-    setFieldErrors(prev => ({ ...prev, ...errors }));
+    const errMsg = validateSingleField(field);
+    setFieldErrors(prev => ({ ...prev, [field]: errMsg }));
   };
 
   // Validate all fields
   const validateForm = () => {
-    const errors = {};
-
-    if (!formData.name || !formData.name.trim()) {
-      errors.name = 'Please enter your full name';
-    } else if (!validateName(formData.name)) {
-      errors.name = 'Name must contain only alphabets (at least 2 characters)';
+    const errors = {
+      name: validateSingleField('name'),
+      email: validateSingleField('email'),
+      phone: validateSingleField('phone'),
+      password: validateSingleField('password'),
+      confirmPassword: validateSingleField('confirmPassword'),
+    };
+    const filtered = Object.fromEntries(Object.entries(errors).filter(([, v]) => Boolean(v)));
+    setFieldErrors(filtered);
+    if (Object.keys(filtered).length > 0) {
+      focusFirstInvalidField(filtered, formRef.current);
+      return false;
     }
-
-    // Email is optional, but if entered, must be in valid format
-    if (formData.email && formData.email.trim()) {
-      if (!validateEmail(formData.email)) {
-        errors.email = 'Please enter a valid email format (e.g. name@example.com)';
-      }
-    }
-
-    if (!formData.phone) {
-      errors.phone = 'Please enter your 10-digit mobile number';
-    } else if (!/^[6-9]/.test(formData.phone)) {
-      errors.phone = 'Invalid Number: Fill the valid number';
-    } else if (formData.phone.length !== 10) {
-      errors.phone = 'Mobile number must be exactly 10 digits';
-    }
-
-    if (!validatePassword(formData.password)) {
-      errors.password = 'Password must be at least 8 characters with uppercase, lowercase, and number';
-    }
-
-    if (formData.password !== formData.confirmPassword) {
-      errors.confirmPassword = 'Passwords do not match';
-    }
-
-    setFieldErrors(errors);
-    return Object.keys(errors).length === 0;
+    return true;
   };
 
   // Handle form submission
@@ -239,10 +170,10 @@ export default function SignupPage() {
       if (err.response) {
         const errorMessage = err.response.data?.message || 'Registration failed';
         if (err.response.data?.field) {
-          setFieldErrors(prev => ({
-            ...prev,
-            [err.response.data.field]: err.response.data.message
-          }));
+          const fld = err.response.data.field;
+          const mapped = { [fld]: err.response.data.message };
+          setFieldErrors(prev => ({ ...prev, ...mapped }));
+          focusFirstInvalidField(mapped, formRef.current);
         }
         setError(errorMessage);
       } else if (err.request) {
@@ -280,7 +211,7 @@ export default function SignupPage() {
 
         {/* Signup Form Card */}
         <div className="bg-white/80 backdrop-blur-lg rounded-3xl shadow-2xl border border-white/20 p-8 sm:p-10 animate-slide-up">
-          <form onSubmit={handleSubmit} className="space-y-5">
+          <form ref={formRef} noValidate onSubmit={handleSubmit} className="space-y-5">
             {/* Success Message */}
             {success && (
               <div className="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded-xl text-sm flex items-start animate-fade-in">
@@ -496,7 +427,7 @@ export default function SignupPage() {
                 </p>
               )}
               <p className="text-xs text-gray-500 mt-1 ml-1">
-                Use 8+ characters with uppercase, lowercase, and numbers
+                Use 8+ characters with uppercase, lowercase, number, and special character
               </p>
             </div>
 

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -32,6 +32,16 @@ import {
   StatusBadge,
   DeterministicQR,
 } from './FamilyUI';
+import {
+  validateName,
+  validateMobile,
+  validateEmail,
+  validateDob,
+  validateAddress,
+  sanitizePhoneInput,
+  focusFirstInvalidField,
+  inputErrorBorder,
+} from '@/lib/form-validation';
 
 const STEPS = [
   { num: 1, title: 'Family Head Details' },
@@ -62,6 +72,7 @@ export default function AddFamilyWizard() {
   const [errors, setErrors] = useState({});
   const [sameAddress, setSameAddress] = useState(true);
   const [submittedResult, setSubmittedResult] = useState(null);
+  const wizardContainerRef = useRef(null);
 
   const [familyName, setFamilyName] = useState('');
   const [head, setHead] = useState({
@@ -160,27 +171,57 @@ export default function AddFamilyWizard() {
     })),
   ];
 
+  const validateStep1Field = (field, h = head) => {
+    switch (field) {
+      case 'fullName':
+        return validateName(h.fullName, { required: true, label: 'Full Name' });
+      case 'dob':
+        return validateDob(h.dob, { required: true, allowFuture: false, label: 'Date of Birth' });
+      case 'mobile':
+        return validateMobile(h.mobile, { required: true, allowInternational: true, label: 'Mobile number' });
+      case 'email':
+        return validateEmail(h.email, { required: false, label: 'Email address' });
+      case 'emergencyContact':
+        return validateMobile(h.emergencyContact, { required: true, allowInternational: true, label: 'Emergency contact' });
+      case 'currentAddress':
+        return validateAddress(h.currentAddress, { required: true, minLength: 5, label: 'Current address' });
+      default:
+        return '';
+    }
+  };
+
   const validateStep1 = () => {
     const e = {};
-    if (!head.fullName.trim()) e.fullName = 'Full name is required';
-    if (!head.dob) e.dob = 'Date of birth is required';
-    if (!head.mobile.trim()) e.mobile = 'Mobile number is required';
-    if (!head.currentAddress.trim()) e.currentAddress = 'Current address is required';
-    if (!head.emergencyContact.trim()) e.emergencyContact = 'Emergency contact is required';
+    for (const f of ['fullName', 'dob', 'mobile', 'email', 'emergencyContact', 'currentAddress']) {
+      const msg = validateStep1Field(f);
+      if (msg) e[f] = msg;
+    }
     setErrors(e);
     if (Object.keys(e).length > 0) {
-      notify('Please fill all required Family Head fields.', 'error');
+      focusFirstInvalidField(e, wizardContainerRef.current);
+      notify('Please fix the highlighted Family Head details.', 'error');
       return false;
     }
     return true;
   };
 
   const validateStep2 = () => {
-    for (let i = 0; i < members.length; i++) {
-      if (!members[i].fullName.trim() || !members[i].dob) {
-        notify(`Please complete Full Name and DOB for Member #${i + 1} or remove the empty card.`, 'error');
-        return false;
-      }
+    const e = {};
+    members.forEach((m) => {
+      const nameErr = validateName(m.fullName, { required: true, label: 'Member Full Name' });
+      const dobErr = validateDob(m.dob, { required: true, allowFuture: false, label: 'Date of Birth' });
+      const mobErr = validateMobile(m.mobile, { required: false, allowInternational: true, label: 'Mobile number' });
+      const emailErr = validateEmail(m.email, { required: false, label: 'Email address' });
+      if (nameErr) e[`m_${m.tempId}_fullName`] = nameErr;
+      if (dobErr) e[`m_${m.tempId}_dob`] = dobErr;
+      if (mobErr) e[`m_${m.tempId}_mobile`] = mobErr;
+      if (emailErr) e[`m_${m.tempId}_email`] = emailErr;
+    });
+    setErrors(e);
+    if (Object.keys(e).length > 0) {
+      focusFirstInvalidField(e, wizardContainerRef.current);
+      notify('Please fix the highlighted member details.', 'error');
+      return false;
     }
     return true;
   };
@@ -354,7 +395,7 @@ export default function AddFamilyWizard() {
   };
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <div ref={wizardContainerRef} className="max-w-5xl mx-auto space-y-6">
       {/* Header & Stepper */}
       <div className={cardClass + ' space-y-5'}>
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -426,24 +467,31 @@ export default function AddFamilyWizard() {
               </Field>
               <Field label="Full Name" required error={errors.fullName}>
                 <input
-                  className={inputClass}
+                  name="fullName"
+                  className={inputErrorBorder(errors.fullName, inputClass)}
                   placeholder="e.g. Vikram Kapoor"
                   value={head.fullName}
                   onChange={(e) => {
-                    setHead({ ...head, fullName: e.target.value });
-                    setErrors({ ...errors, fullName: '' });
+                    const next = { ...head, fullName: e.target.value };
+                    setHead(next);
+                    if (errors.fullName) setErrors({ ...errors, fullName: validateStep1Field('fullName', next) });
                   }}
+                  onBlur={() => setErrors({ ...errors, fullName: validateStep1Field('fullName') })}
                 />
               </Field>
               <Field label="Date of Birth" required error={errors.dob}>
                 <input
+                  name="dob"
                   type="date"
-                  className={inputClass}
+                  max={new Date().toISOString().split('T')[0]}
+                  className={inputErrorBorder(errors.dob, inputClass)}
                   value={head.dob}
                   onChange={(e) => {
-                    setHead({ ...head, dob: e.target.value });
-                    setErrors({ ...errors, dob: '' });
+                    const next = { ...head, dob: e.target.value };
+                    setHead(next);
+                    if (errors.dob) setErrors({ ...errors, dob: validateStep1Field('dob', next) });
                   }}
+                  onBlur={() => setErrors({ ...errors, dob: validateStep1Field('dob') })}
                 />
               </Field>
               <Field label="Gender" required>
@@ -459,23 +507,33 @@ export default function AddFamilyWizard() {
               </Field>
               <Field label="Mobile Number" required error={errors.mobile}>
                 <input
+                  name="mobile"
                   type="tel"
-                  className={inputClass}
+                  inputMode="tel"
+                  className={inputErrorBorder(errors.mobile, inputClass)}
                   placeholder="+91 98XXXXXXXX"
                   value={head.mobile}
                   onChange={(e) => {
-                    setHead({ ...head, mobile: e.target.value });
-                    setErrors({ ...errors, mobile: '' });
+                    const next = { ...head, mobile: sanitizePhoneInput(e.target.value, { allowInternational: true }) };
+                    setHead(next);
+                    if (errors.mobile) setErrors({ ...errors, mobile: validateStep1Field('mobile', next) });
                   }}
+                  onBlur={() => setErrors({ ...errors, mobile: validateStep1Field('mobile') })}
                 />
               </Field>
-              <Field label="Email Address">
+              <Field label="Email Address" error={errors.email}>
                 <input
+                  name="email"
                   type="email"
-                  className={inputClass}
+                  className={inputErrorBorder(errors.email, inputClass)}
                   placeholder="head@example.in"
                   value={head.email}
-                  onChange={(e) => setHead({ ...head, email: e.target.value })}
+                  onChange={(e) => {
+                    const next = { ...head, email: e.target.value };
+                    setHead(next);
+                    if (errors.email) setErrors({ ...errors, email: validateStep1Field('email', next) });
+                  }}
+                  onBlur={() => setErrors({ ...errors, email: validateStep1Field('email') })}
                 />
               </Field>
               <Field label="Occupation">
@@ -488,26 +546,33 @@ export default function AddFamilyWizard() {
               </Field>
               <Field label="Emergency Contact" required error={errors.emergencyContact}>
                 <input
+                  name="emergencyContact"
                   type="tel"
-                  className={inputClass}
+                  inputMode="tel"
+                  className={inputErrorBorder(errors.emergencyContact, inputClass)}
                   placeholder="+91 98XXXXXXXX"
                   value={head.emergencyContact}
                   onChange={(e) => {
-                    setHead({ ...head, emergencyContact: e.target.value });
-                    setErrors({ ...errors, emergencyContact: '' });
+                    const next = { ...head, emergencyContact: sanitizePhoneInput(e.target.value, { allowInternational: true }) };
+                    setHead(next);
+                    if (errors.emergencyContact) setErrors({ ...errors, emergencyContact: validateStep1Field('emergencyContact', next) });
                   }}
+                  onBlur={() => setErrors({ ...errors, emergencyContact: validateStep1Field('emergencyContact') })}
                 />
               </Field>
               <div className="sm:col-span-2">
                 <Field label="Current Address" required error={errors.currentAddress}>
                   <input
-                    className={inputClass}
+                    name="currentAddress"
+                    className={inputErrorBorder(errors.currentAddress, inputClass)}
                     placeholder="House No., Locality, City, State, PIN"
                     value={head.currentAddress}
                     onChange={(e) => {
-                      setHead({ ...head, currentAddress: e.target.value });
-                      setErrors({ ...errors, currentAddress: '' });
+                      const next = { ...head, currentAddress: e.target.value };
+                      setHead(next);
+                      if (errors.currentAddress) setErrors({ ...errors, currentAddress: validateStep1Field('currentAddress', next) });
                     }}
+                    onBlur={() => setErrors({ ...errors, currentAddress: validateStep1Field('currentAddress') })}
                   />
                 </Field>
               </div>
@@ -599,17 +664,23 @@ export default function AddFamilyWizard() {
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                      <Field label="Full Name" required>
+                      <Field label="Full Name" required error={errors[`m_${m.tempId}_fullName`]}>
                         <input
-                          className={inputClass}
+                          name={`m_${m.tempId}_fullName`}
+                          className={inputErrorBorder(errors[`m_${m.tempId}_fullName`], inputClass)}
                           value={m.fullName}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const val = e.target.value;
                             setMembers((prev) =>
                               prev.map((x) =>
-                                x.tempId === m.tempId ? { ...x, fullName: e.target.value } : x
+                                x.tempId === m.tempId ? { ...x, fullName: val } : x
                               )
-                            )
-                          }
+                            );
+                            if (errors[`m_${m.tempId}_fullName`]) {
+                              setErrors((prev) => ({ ...prev, [`m_${m.tempId}_fullName`]: validateName(val, { required: true, label: 'Member Full Name' }) }));
+                            }
+                          }}
+                          onBlur={() => setErrors((prev) => ({ ...prev, [`m_${m.tempId}_fullName`]: validateName(m.fullName, { required: true, label: 'Member Full Name' }) }))}
                         />
                       </Field>
                       <Field label="Relationship with Head" required>
@@ -631,18 +702,25 @@ export default function AddFamilyWizard() {
                           ))}
                         </select>
                       </Field>
-                      <Field label="Date of Birth" required>
+                      <Field label="Date of Birth" required error={errors[`m_${m.tempId}_dob`]}>
                         <input
+                          name={`m_${m.tempId}_dob`}
                           type="date"
-                          className={inputClass}
+                          max={new Date().toISOString().split('T')[0]}
+                          className={inputErrorBorder(errors[`m_${m.tempId}_dob`], inputClass)}
                           value={m.dob}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const val = e.target.value;
                             setMembers((prev) =>
                               prev.map((x) =>
-                                x.tempId === m.tempId ? { ...x, dob: e.target.value } : x
+                                x.tempId === m.tempId ? { ...x, dob: val } : x
                               )
-                            )
-                          }
+                            );
+                            if (errors[`m_${m.tempId}_dob`]) {
+                              setErrors((prev) => ({ ...prev, [`m_${m.tempId}_dob`]: validateDob(val, { required: true, allowFuture: false, label: 'Date of Birth' }) }));
+                            }
+                          }}
+                          onBlur={() => setErrors((prev) => ({ ...prev, [`m_${m.tempId}_dob`]: validateDob(m.dob, { required: true, allowFuture: false, label: 'Date of Birth' }) }))}
                         />
                       </Field>
                       <Field label="Gender">
@@ -662,32 +740,45 @@ export default function AddFamilyWizard() {
                           <option value="Other">Other</option>
                         </select>
                       </Field>
-                      <Field label="Mobile Number">
+                      <Field label="Mobile Number" error={errors[`m_${m.tempId}_mobile`]}>
                         <input
+                          name={`m_${m.tempId}_mobile`}
                           type="tel"
-                          className={inputClass}
+                          inputMode="tel"
+                          className={inputErrorBorder(errors[`m_${m.tempId}_mobile`], inputClass)}
                           value={m.mobile}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const val = sanitizePhoneInput(e.target.value, { allowInternational: true });
                             setMembers((prev) =>
                               prev.map((x) =>
-                                x.tempId === m.tempId ? { ...x, mobile: e.target.value } : x
+                                x.tempId === m.tempId ? { ...x, mobile: val } : x
                               )
-                            )
-                          }
+                            );
+                            if (errors[`m_${m.tempId}_mobile`]) {
+                              setErrors((prev) => ({ ...prev, [`m_${m.tempId}_mobile`]: validateMobile(val, { required: false, allowInternational: true, label: 'Mobile number' }) }));
+                            }
+                          }}
+                          onBlur={() => setErrors((prev) => ({ ...prev, [`m_${m.tempId}_mobile`]: validateMobile(m.mobile, { required: false, allowInternational: true, label: 'Mobile number' }) }))}
                         />
                       </Field>
-                      <Field label="Email">
+                      <Field label="Email" error={errors[`m_${m.tempId}_email`]}>
                         <input
+                          name={`m_${m.tempId}_email`}
                           type="email"
-                          className={inputClass}
+                          className={inputErrorBorder(errors[`m_${m.tempId}_email`], inputClass)}
                           value={m.email}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            const val = e.target.value;
                             setMembers((prev) =>
                               prev.map((x) =>
-                                x.tempId === m.tempId ? { ...x, email: e.target.value } : x
+                                x.tempId === m.tempId ? { ...x, email: val } : x
                               )
-                            )
-                          }
+                            );
+                            if (errors[`m_${m.tempId}_email`]) {
+                              setErrors((prev) => ({ ...prev, [`m_${m.tempId}_email`]: validateEmail(val, { required: false, label: 'Email address' }) }));
+                            }
+                          }}
+                          onBlur={() => setErrors((prev) => ({ ...prev, [`m_${m.tempId}_email`]: validateEmail(m.email, { required: false, label: 'Email address' }) }))}
                         />
                       </Field>
                       <Field label="Occupation">

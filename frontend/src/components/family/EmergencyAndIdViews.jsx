@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   Siren,
   ShieldCheck,
@@ -39,6 +39,15 @@ import {
   DeterministicQR,
 } from './FamilyUI';
 import { FamilyActivitiesPage } from './FamilyOverviewViews';
+import FieldError from '@/components/ui/FieldError';
+import {
+  validateName,
+  validateMobile,
+  validateRequired,
+  sanitizePhoneInput,
+  focusFirstInvalidField,
+  inputErrorBorder,
+} from '@/lib/form-validation';
 
 /* ══════════════════════════════════════════════════════════════════════════════
    K. EMERGENCY MANAGEMENT (Including Section 7 Emergency Access UI)
@@ -57,6 +66,8 @@ export function EmergencyManagementView({ activeSubpage }) {
   const [selectedReq, setSelectedReq] = useState(null);
   const [decisionNote, setDecisionNote] = useState('');
   const [addContactOpen, setAddContactOpen] = useState(false);
+  const [contactErrors, setContactErrors] = useState({});
+  const contactFormRef = useRef(null);
   const [contactForm, setContactForm] = useState({
     memberId: data.members[0]?.id || '',
     contactName: '',
@@ -483,18 +494,31 @@ export function EmergencyManagementView({ activeSubpage }) {
         })}
       </div>
 
-      <Modal open={addContactOpen} title="Add Emergency Contact" onClose={() => setAddContactOpen(false)}>
+      <Modal open={addContactOpen} title="Add Emergency Contact" onClose={() => { setAddContactOpen(false); setContactErrors({}); }}>
         <form
+          ref={contactFormRef}
+          noValidate
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
+            const errs = {
+              contactName: validateName(contactForm.contactName, { required: true, label: 'Contact Full Name' }),
+              phone: validateMobile(contactForm.phone, { required: true, allowInternational: true, label: 'Phone Number' }),
+            };
+            const filtered = Object.fromEntries(Object.entries(errs).filter(([, v]) => Boolean(v)));
+            setContactErrors(filtered);
+            if (Object.keys(filtered).length > 0) {
+              focusFirstInvalidField(filtered, contactFormRef.current);
+              return;
+            }
             const mem = data.members.find((m) => m.id === contactForm.memberId);
             saveCollectionItem(
               'emergencyContacts',
-              { ...contactForm, familyId: mem?.familyId || data.families[0]?.id },
+              { ...contactForm, contactName: contactForm.contactName.trim(), familyId: mem?.familyId || data.families[0]?.id },
               'Emergency Contact'
             );
             setAddContactOpen(false);
+            setContactErrors({});
           }}
         >
           <Field label="For Member" required>
@@ -510,12 +534,17 @@ export function EmergencyManagementView({ activeSubpage }) {
               ))}
             </select>
           </Field>
-          <Field label="Contact Full Name" required>
+          <Field label="Contact Full Name" required error={contactErrors.contactName}>
             <input
+              name="contactName"
               required
-              className={inputClass}
+              className={inputErrorBorder(contactErrors.contactName, inputClass)}
               value={contactForm.contactName}
-              onChange={(e) => setContactForm({ ...contactForm, contactName: e.target.value })}
+              onChange={(e) => {
+                setContactForm({ ...contactForm, contactName: e.target.value });
+                if (contactErrors.contactName) setContactErrors({ ...contactErrors, contactName: validateName(e.target.value, { required: true, label: 'Contact Full Name' }) });
+              }}
+              onBlur={() => setContactErrors({ ...contactErrors, contactName: validateName(contactForm.contactName, { required: true, label: 'Contact Full Name' }) })}
             />
           </Field>
           <div className="grid grid-cols-2 gap-3">
@@ -543,12 +572,20 @@ export function EmergencyManagementView({ activeSubpage }) {
               </select>
             </Field>
           </div>
-          <Field label="Phone Number" required>
+          <Field label="Phone Number" required error={contactErrors.phone}>
             <input
+              name="phone"
+              type="tel"
+              inputMode="tel"
               required
-              className={inputClass}
+              className={inputErrorBorder(contactErrors.phone, inputClass)}
               value={contactForm.phone}
-              onChange={(e) => setContactForm({ ...contactForm, phone: e.target.value })}
+              onChange={(e) => {
+                const val = sanitizePhoneInput(e.target.value, { allowInternational: true });
+                setContactForm({ ...contactForm, phone: val });
+                if (contactErrors.phone) setContactErrors({ ...contactErrors, phone: validateMobile(val, { required: true, allowInternational: true, label: 'Phone Number' }) });
+              }}
+              onBlur={() => setContactErrors({ ...contactErrors, phone: validateMobile(contactForm.phone, { required: true, allowInternational: true, label: 'Phone Number' }) })}
             />
           </Field>
           <Field label="Access Permission Scope">
@@ -590,6 +627,7 @@ export function UniqueIdManagementView({ activeSubpage }) {
   } = useFamily();
 
   const [lookupId, setLookupId] = useState('');
+  const [lookupError, setLookupError] = useState('');
   const [lookupResult, setLookupResult] = useState(null);
   const [selectedQrId, setSelectedQrId] = useState(data.families[0]?.uniqueId || 'MM-FAM-2026-4821');
 
@@ -602,8 +640,13 @@ export function UniqueIdManagementView({ activeSubpage }) {
 
   const handleVerifyLookup = (e) => {
     e.preventDefault();
+    const err = validateRequired(lookupId, 'Family or Member ID');
+    if (err) {
+      setLookupError(err);
+      return;
+    }
+    setLookupError('');
     const q = lookupId.trim().toUpperCase();
-    if (!q) return;
     const mem = data.members.find((m) => m.uniqueId.toUpperCase() === q);
     const fam = data.families.find((f) => f.uniqueId.toUpperCase() === q);
     if (mem) {
@@ -649,16 +692,23 @@ export function UniqueIdManagementView({ activeSubpage }) {
             </div>
           </div>
 
-          <form onSubmit={handleVerifyLookup} className="flex flex-wrap gap-2">
-            <input
-              className={`${inputClass} flex-1 font-mono uppercase`}
-              placeholder="Enter Family or Member ID (e.g. MM-MEM-4821-01 or MM-FAM-2026-4821)"
-              value={lookupId}
-              onChange={(e) => setLookupId(e.target.value)}
-            />
-            <button type="submit" className={primaryBtn}>
-              Verify ID Status
-            </button>
+          <form noValidate onSubmit={handleVerifyLookup} className="space-y-1.5">
+            <div className="flex flex-wrap gap-2">
+              <input
+                name="lookupId"
+                className={`${inputErrorBorder(lookupError, inputClass)} flex-1 font-mono uppercase`}
+                placeholder="Enter Family or Member ID (e.g. MM-MEM-4821-01 or MM-FAM-2026-4821)"
+                value={lookupId}
+                onChange={(e) => {
+                  setLookupId(e.target.value);
+                  if (lookupError) setLookupError(validateRequired(e.target.value, 'Family or Member ID'));
+                }}
+              />
+              <button type="submit" className={primaryBtn}>
+                Verify ID Status
+              </button>
+            </div>
+            <FieldError error={lookupError} />
           </form>
 
           <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 flex items-start gap-2.5 text-xs text-amber-900">

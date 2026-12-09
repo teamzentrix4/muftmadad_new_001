@@ -43,6 +43,8 @@ import ReviewForm from "../add_user_reviews/page";
 import AddSpecialityForm from "../add-speciality/page";
 import BlogBuilder from "../../BlogBuilder/page";
 import AddCityForm from "../add_city/page";
+import FieldError from '@/components/ui/FieldError';
+import { validateName, validateEmail, validateMobile, validateRequired, focusFirstInvalidField, inputErrorBorder } from '@/lib/form-validation';
 import RecycleBinAdmin from "@/components/admin/RecycleBinAdmin";
 
 const API = process.env.NEXT_PUBLIC_API_URL; // Remove hardcoded value
@@ -124,8 +126,29 @@ function EditDrawer({ title, item, fields, onSave, onClose, loading }) {
     });
     return init;
   });
+  const [errors, setErrors] = useState({});
+  const drawerRef = useRef(null);
+
+  const validateDrawerField = (f, val) => {
+    const str = String(val ?? "");
+    if (f.required && !str.trim()) return `${f.label} is required.`;
+    if (f.key === "name" && str.trim()) return validateName(str, { required: !!f.required, label: f.label });
+    if (f.key === "email" && str.trim()) return validateEmail(str, { required: !!f.required, label: f.label });
+    if (f.key === "phone" && str.trim()) return validateMobile(str, { required: !!f.required, allowInternational: true, label: f.label });
+    return "";
+  };
 
   const handleSave = () => {
+    const nextErrors = {};
+    fields.forEach((f) => {
+      const msg = validateDrawerField(f, form[f.key]);
+      if (msg) nextErrors[f.key] = msg;
+    });
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      focusFirstInvalidField(nextErrors, drawerRef.current);
+      return;
+    }
     const payload = {};
     fields.forEach((f) => {
       if (f.isArray) {
@@ -167,7 +190,7 @@ function EditDrawer({ title, item, fields, onSave, onClose, loading }) {
         </div>
 
         {/* Scrollable fields */}
-        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-4">
+        <div ref={drawerRef} className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-4">
           {fields.map((f) => (
             <div key={f.key}>
               <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">
@@ -180,12 +203,16 @@ function EditDrawer({ title, item, fields, onSave, onClose, loading }) {
               </label>
               {f.type === "textarea" ? (
                 <textarea
+                  name={f.key}
                   rows={3}
                   value={form[f.key]}
-                  onChange={(e) =>
-                    setForm((p) => ({ ...p, [f.key]: e.target.value }))
-                  }
-                  className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setForm((p) => ({ ...p, [f.key]: val }));
+                    if (errors[f.key]) setErrors((er) => ({ ...er, [f.key]: validateDrawerField(f, val) }));
+                  }}
+                  onBlur={() => setErrors((er) => ({ ...er, [f.key]: validateDrawerField(f, form[f.key]) }))}
+                  className={inputErrorBorder(errors[f.key], "w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none")}
                 />
               ) : f.type === "checkbox" ? (
                 <label className="flex items-center gap-2 cursor-pointer">
@@ -201,14 +228,19 @@ function EditDrawer({ title, item, fields, onSave, onClose, loading }) {
                 </label>
               ) : (
                 <input
+                  name={f.key}
                   type={f.type || "text"}
                   value={form[f.key]}
-                  onChange={(e) =>
-                    setForm((p) => ({ ...p, [f.key]: e.target.value }))
-                  }
-                  className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setForm((p) => ({ ...p, [f.key]: val }));
+                    if (errors[f.key]) setErrors((er) => ({ ...er, [f.key]: validateDrawerField(f, val) }));
+                  }}
+                  onBlur={() => setErrors((er) => ({ ...er, [f.key]: validateDrawerField(f, form[f.key]) }))}
+                  className={inputErrorBorder(errors[f.key], "w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500")}
                 />
               )}
+              <FieldError error={errors[f.key]} />
             </div>
           ))}
         </div>
@@ -2072,8 +2104,12 @@ function StaffListPage({ setPage }) {
     return () => clearTimeout(timer);
   }, [fetchStaff]);
 
+  const [postError, setPostError] = useState("");
+  const postFormRef = useRef(null);
+
   const openEditModal = (staffItem) => {
     setEditTarget(staffItem);
+    setPostError("");
     setPostForm({
       post: (staffItem.post === '-' || staffItem.post === 'Pending Assignment') ? '' : (staffItem.post || ''),
       department: (staffItem.department === '-') ? '' : (staffItem.department || ''),
@@ -2085,10 +2121,13 @@ function StaffListPage({ setPage }) {
   const handleSavePost = async (e) => {
     e?.preventDefault();
     if (!editTarget) return;
-    if (!postForm.post.trim()) {
-      setToast({ msg: "Please enter or select a Post / Designation", type: "error" });
+    const pErr = validateRequired(postForm.post, "Post / Designation");
+    if (pErr) {
+      setPostError(pErr);
+      focusFirstInvalidField({ post: pErr }, postFormRef.current);
       return;
     }
+    setPostError("");
     setEditLoading(true);
     try {
       const token = localStorage.getItem("authToken");
@@ -2190,7 +2229,7 @@ function StaffListPage({ setPage }) {
               </button>
             </div>
 
-            <form onSubmit={handleSavePost} className="space-y-4">
+            <form ref={postFormRef} noValidate onSubmit={handleSavePost} className="space-y-4">
               {/* Member Info Summary */}
               <div className="bg-gray-50 rounded-2xl p-3.5 border border-gray-100 text-xs space-y-1">
                 <p className="text-gray-700 font-semibold">{editTarget.name}</p>
@@ -2207,7 +2246,7 @@ function StaffListPage({ setPage }) {
                     <button
                       key={preset}
                       type="button"
-                      onClick={() => setPostForm(prev => ({ ...prev, post: preset }))}
+                      onClick={() => { setPostForm(prev => ({ ...prev, post: preset })); setPostError(""); }}
                       className={`text-xs px-2.5 py-1 rounded-lg border transition-all ${
                         postForm.post === preset
                           ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
@@ -2226,13 +2265,19 @@ function StaffListPage({ setPage }) {
                   Post / Designation *
                 </label>
                 <input
+                  name="post"
                   type="text"
                   required
                   value={postForm.post}
-                  onChange={(e) => setPostForm(prev => ({ ...prev, post: e.target.value }))}
+                  onChange={(e) => {
+                    setPostForm(prev => ({ ...prev, post: e.target.value }));
+                    if (postError) setPostError(validateRequired(e.target.value, "Post / Designation"));
+                  }}
+                  onBlur={() => setPostError(validateRequired(postForm.post, "Post / Designation"))}
                   placeholder="e.g. Senior Lab Technician, Head Nurse, Duty Doctor..."
-                  className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium text-gray-800"
+                  className={inputErrorBorder(postError, "w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium text-gray-800")}
                 />
+                <FieldError error={postError} />
               </div>
 
               {/* Department */}

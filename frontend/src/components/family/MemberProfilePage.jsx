@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   User,
   HeartPulse,
@@ -35,6 +35,15 @@ import {
   DocumentPreviewModal,
   EmptyState,
 } from './FamilyUI';
+import {
+  validateName,
+  validateMobile,
+  validateEmail,
+  validateDob,
+  sanitizePhoneInput,
+  focusFirstInvalidField,
+  inputErrorBorder,
+} from '@/lib/form-validation';
 
 const TABS = [
   { key: 'personal', label: 'Personal Information', icon: User },
@@ -61,7 +70,11 @@ export default function MemberProfilePage() {
   const [tab, setTab] = useState('personal');
   const [editingPersonal, setEditingPersonal] = useState(false);
   const [personalForm, setPersonalForm] = useState(member || {});
+  const [personalErrors, setPersonalErrors] = useState({});
+  const personalFormRef = useRef(null);
   const [editingMed, setEditingMed] = useState(false);
+  const [medErrors, setMedErrors] = useState({});
+  const medFormRef = useRef(null);
   const [previewDoc, setPreviewDoc] = useState(null);
 
   const med = (member && data.medicalRecords.find((r) => r.memberId === member.id)) || {
@@ -217,19 +230,40 @@ export default function MemberProfilePage() {
 
           {editingPersonal ? (
             <form
+              ref={personalFormRef}
+              noValidate
               className="grid grid-cols-1 sm:grid-cols-2 gap-4"
               onSubmit={(e) => {
                 e.preventDefault();
+                const errs = {
+                  fullName: validateName(personalForm.fullName, { required: true, label: 'Full Name' }),
+                  dob: validateDob(personalForm.dob, { required: false, allowFuture: false, label: 'Date of Birth' }),
+                  mobile: validateMobile(personalForm.mobile, { required: false, allowInternational: true, label: 'Mobile' }),
+                  email: validateEmail(personalForm.email, { required: false, label: 'Email' }),
+                };
+                const filtered = Object.fromEntries(Object.entries(errs).filter(([, v]) => Boolean(v)));
+                setPersonalErrors(filtered);
+                if (Object.keys(filtered).length > 0) {
+                  focusFirstInvalidField(filtered, personalFormRef.current);
+                  return;
+                }
                 updateMember(member.id, personalForm);
                 setEditingPersonal(false);
+                setPersonalErrors({});
               }}
             >
-              <Field label="Full Name" required>
+              <Field label="Full Name" required error={personalErrors.fullName}>
                 <input
+                  name="fullName"
                   required
-                  className={inputClass}
+                  className={inputErrorBorder(personalErrors.fullName, inputClass)}
                   value={personalForm.fullName || ''}
-                  onChange={(e) => setPersonalForm({ ...personalForm, fullName: e.target.value })}
+                  onChange={(e) => {
+                    const next = { ...personalForm, fullName: e.target.value };
+                    setPersonalForm(next);
+                    if (personalErrors.fullName) setPersonalErrors({ ...personalErrors, fullName: validateName(next.fullName, { required: true, label: 'Full Name' }) });
+                  }}
+                  onBlur={() => setPersonalErrors({ ...personalErrors, fullName: validateName(personalForm.fullName, { required: true, label: 'Full Name' }) })}
                 />
               </Field>
               <Field label="Relationship">
@@ -247,26 +281,48 @@ export default function MemberProfilePage() {
                   ))}
                 </select>
               </Field>
-              <Field label="Date of Birth">
+              <Field label="Date of Birth" error={personalErrors.dob}>
                 <input
+                  name="dob"
                   type="date"
-                  className={inputClass}
+                  max={new Date().toISOString().split('T')[0]}
+                  className={inputErrorBorder(personalErrors.dob, inputClass)}
                   value={personalForm.dob || ''}
-                  onChange={(e) => setPersonalForm({ ...personalForm, dob: e.target.value })}
+                  onChange={(e) => {
+                    const next = { ...personalForm, dob: e.target.value };
+                    setPersonalForm(next);
+                    if (personalErrors.dob) setPersonalErrors({ ...personalErrors, dob: validateDob(next.dob, { required: false, allowFuture: false, label: 'Date of Birth' }) });
+                  }}
+                  onBlur={() => setPersonalErrors({ ...personalErrors, dob: validateDob(personalForm.dob, { required: false, allowFuture: false, label: 'Date of Birth' }) })}
                 />
               </Field>
-              <Field label="Mobile">
+              <Field label="Mobile" error={personalErrors.mobile}>
                 <input
-                  className={inputClass}
+                  name="mobile"
+                  type="tel"
+                  inputMode="tel"
+                  className={inputErrorBorder(personalErrors.mobile, inputClass)}
                   value={personalForm.mobile || ''}
-                  onChange={(e) => setPersonalForm({ ...personalForm, mobile: e.target.value })}
+                  onChange={(e) => {
+                    const next = { ...personalForm, mobile: sanitizePhoneInput(e.target.value, { allowInternational: true }) };
+                    setPersonalForm(next);
+                    if (personalErrors.mobile) setPersonalErrors({ ...personalErrors, mobile: validateMobile(next.mobile, { required: false, allowInternational: true, label: 'Mobile' }) });
+                  }}
+                  onBlur={() => setPersonalErrors({ ...personalErrors, mobile: validateMobile(personalForm.mobile, { required: false, allowInternational: true, label: 'Mobile' }) })}
                 />
               </Field>
-              <Field label="Email">
+              <Field label="Email" error={personalErrors.email}>
                 <input
-                  className={inputClass}
+                  name="email"
+                  type="email"
+                  className={inputErrorBorder(personalErrors.email, inputClass)}
                   value={personalForm.email || ''}
-                  onChange={(e) => setPersonalForm({ ...personalForm, email: e.target.value })}
+                  onChange={(e) => {
+                    const next = { ...personalForm, email: e.target.value };
+                    setPersonalForm(next);
+                    if (personalErrors.email) setPersonalErrors({ ...personalErrors, email: validateEmail(next.email, { required: false, label: 'Email' }) });
+                  }}
+                  onBlur={() => setPersonalErrors({ ...personalErrors, email: validateEmail(personalForm.email, { required: false, label: 'Email' }) })}
                 />
               </Field>
               <Field label="Occupation">
@@ -342,9 +398,18 @@ export default function MemberProfilePage() {
 
           {editingMed ? (
             <form
+              ref={medFormRef}
+              noValidate
               className="grid grid-cols-1 sm:grid-cols-2 gap-4"
               onSubmit={(e) => {
                 e.preventDefault();
+                const docErr = validateName(medForm.doctorName, { required: false, label: 'Primary Doctor' });
+                if (docErr) {
+                  setMedErrors({ doctorName: docErr });
+                  focusFirstInvalidField({ doctorName: docErr }, medFormRef.current);
+                  return;
+                }
+                setMedErrors({});
                 upsertMedicalRecord({
                   ...med,
                   familyId: member.familyId,
@@ -405,11 +470,16 @@ export default function MemberProfilePage() {
                   onChange={(e) => setMedForm({ ...medForm, previousSurgeries: e.target.value })}
                 />
               </Field>
-              <Field label="Primary Doctor">
+              <Field label="Primary Doctor" error={medErrors.doctorName}>
                 <input
-                  className={inputClass}
+                  name="doctorName"
+                  className={inputErrorBorder(medErrors.doctorName, inputClass)}
                   value={medForm.doctorName || ''}
-                  onChange={(e) => setMedForm({ ...medForm, doctorName: e.target.value })}
+                  onChange={(e) => {
+                    const next = { ...medForm, doctorName: e.target.value };
+                    setMedForm(next);
+                    if (medErrors.doctorName) setMedErrors({ doctorName: validateName(next.doctorName, { required: false, label: 'Primary Doctor' }) });
+                  }}
                 />
               </Field>
               <Field label="Preferred Hospital">

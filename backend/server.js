@@ -51,6 +51,7 @@ app.use('/api/admin-users', require('./routes/adminUsers.routes'));
 app.use('/api/recycle-bin', require('./routes/recycleBin.routes'));
 app.use('/api/care', require('./routes/care.routes').createCareRouter(require('./config/db')));
 app.use('/api/lab', require('./routes/lab.routes').createLabRouter(pool));
+app.use('/api/diagnostic-tests', require('./routes/lab.routes').createDiagnosticTestsRouter(pool));
 
 // 5. Start
 pool.query('SELECT 1').then(() => {

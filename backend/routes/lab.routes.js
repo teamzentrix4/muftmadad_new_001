@@ -1,7 +1,13 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcrypt');
-const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+const {
+ validatePersonName,
+ validateMobileNumber,
+ validateEmailAddress,
+ validateStrongPassword,
+} = require('../utils/validation');
+const fail = (status, message, field = null) => { throw Object.assign(new Error(message), { status, ...(field ? { field } : {}) }); };
 const text = (v, max = 500) => { if (typeof v !== 'string' || !v.trim() || v.trim().length > max) fail(400, 'Enter all required details within the length limit.'); return v.trim(); };
 const id = v => { if (!/^\d+$/.test(String(v)) || !Number.isSafeInteger(Number(v)) || Number(v)<1) fail(400,'Invalid selection.'); return Number(v); };
 const amount = v => { if (v === '' || v == null || !Number.isFinite(Number(v)) || Number(v)<0 || Number(v)>10000000 || Math.abs(Number(v)*100-Math.round(Number(v)*100))>0.00001) fail(400,'Enter a valid amount with up to two decimals.'); return Number(v); };
@@ -27,6 +33,7 @@ function validateMaster(kind, body) {
   return value;
  });
  if(body.is_active !== undefined && typeof body.is_active !== 'boolean') fail(400,'Invalid active status.');
+ if(kind==='tests' && body.is_published !== undefined && typeof body.is_published !== 'boolean') fail(400,'Invalid publish status.');
  return [...values,body.is_active ?? true];
 }
 function pdfContent(value) {
@@ -43,9 +50,57 @@ function createLabRouter(db) {
  const admin=(req,res,next)=>req.user.isadmin?next():res.status(403).json({message:'Administrator access required.'});
  const canRead=(req,b)=>req.user.isadmin || String(b.user_id)===String(req.user.id) || (req.member.collector_id && String(b.collector_id)===String(req.member.collector_id)) || (req.member.laboratory_id && String(b.laboratory_id)===String(req.member.laboratory_id));
  const booking=async(c,req,lock=false)=>{const b=(await c.query(`SELECT * FROM lab_bookings WHERE id=$1${lock?' FOR UPDATE':''}`,[uuid(req.params.id)])).rows[0];if(!b)fail(404,'Booking not found.');if(!canRead(req,b))fail(403,'You cannot access this booking.');return b;};
+ const fetchSampleTypes=async()=>{
+  const r=await db.query(`SELECT st.id,st.name,st.name AS sample_type,st.description,COUNT(t.id)::integer AS test_count
+   FROM lab_sample_types st
+   JOIN lab_tests t ON (t.sample_type_id=st.id OR LOWER(TRIM(t.sample_type))=LOWER(TRIM(st.name)))
+   WHERE st.is_active AND t.is_active AND t.is_published
+   GROUP BY st.id,st.name,st.description
+   ORDER BY st.name`);
+  return r.rows;
+ };
+ const fetchTests=async(query={})=>{
+  const conditions=['t.is_active','t.is_published'];
+  const params=[];
+  if(query.sampleTypeId && String(query.sampleTypeId).trim()){
+   params.push(id(query.sampleTypeId));
+   conditions.push(`(t.sample_type_id = $${params.length} OR LOWER(TRIM(t.sample_type)) = (SELECT LOWER(TRIM(name)) FROM lab_sample_types WHERE id = $${params.length}))`);
+  }else if(query.sample_type && String(query.sample_type).trim() && String(query.sample_type).trim().toLowerCase()!=='all'){
+   params.push(String(query.sample_type).trim());
+   conditions.push(`(LOWER(TRIM(t.sample_type)) = LOWER(TRIM($${params.length})) OR LOWER(TRIM(st.name)) = LOWER(TRIM($${params.length})))`);
+  }
+  if(query.kind && ['test','package'].includes(String(query.kind).trim())){
+   params.push(String(query.kind).trim());
+   conditions.push(`t.kind = $${params.length}`);
+  }
+  if(query.search && String(query.search).trim()){
+   params.push(`%${String(query.search).trim()}%`);
+   conditions.push(`(t.name ILIKE $${params.length} OR t.includes ILIKE $${params.length})`);
+  }
+  const r=await db.query(`SELECT t.id,t.name,t.kind,t.price,COALESCE(st.name,t.sample_type) AS sample_type,t.sample_type_id,t.preparation,t.includes,t.turnaround_hours,t.home_collection,t.is_active,t.is_published
+   FROM lab_tests t LEFT JOIN lab_sample_types st ON st.id=t.sample_type_id
+   WHERE ${conditions.join(' AND ')} ORDER BY t.name`,params);
+  return r.rows;
+ };
  router.get('/catalog',route(async(req,res)=>{
-  const [tests,areas]=await Promise.all([db.query('SELECT * FROM lab_tests WHERE is_active ORDER BY name'),db.query('SELECT * FROM lab_areas WHERE is_active ORDER BY name')]);
-  res.json({tests:tests.rows,areas:areas.rows});
+  const [tests,areas,sampleTypes]=await Promise.all([
+   fetchTests(),
+   db.query('SELECT * FROM lab_areas WHERE is_active ORDER BY name'),
+   fetchSampleTypes()
+  ]);
+  res.json({tests,areas:areas.rows,sample_types:sampleTypes});
+ }));
+ router.get('/sample-types',route(async(req,res)=>{
+  res.json({sample_types:await fetchSampleTypes()});
+ }));
+ router.get('/tests',route(async(req,res)=>{
+  res.json({tests:await fetchTests(req.query)});
+ }));
+ router.get('/tests/:id',route(async(req,res)=>{
+  const testId=id(req.params.id);
+  const r=await db.query('SELECT id,name,kind,price,sample_type,sample_type_id,preparation,includes,turnaround_hours,home_collection,is_active,is_published FROM lab_tests WHERE id=$1 AND is_active AND is_published',[testId]);
+  if(!r.rows[0])fail(404,'Diagnostic test not found.');
+  res.json({test:r.rows[0]});
  }));
  router.use(async (req,res,next)=>{
   try {
@@ -80,31 +135,69 @@ function createLabRouter(db) {
  }));
  router.get('/admin/masters',admin,route(async(req,res)=>{
   const result={};for(const [key,c] of Object.entries(masters)) result[key]=(await db.query(`SELECT * FROM ${c.table} ORDER BY name`)).rows;
+  result.sample_types=(await db.query('SELECT id,name,description,is_active FROM lab_sample_types ORDER BY name')).rows;
   result.memberships=(await db.query('SELECT m.*,u.name,u.email,u.phone FROM lab_memberships m JOIN users u ON u.id=m.user_id ORDER BY u.name')).rows;
   result.users=(await db.query('SELECT id,name,email FROM users ORDER BY name LIMIT 1000')).rows;
   res.json(result);
  }));
+ async function resolveTestSampleAndPublish(body, values) {
+  let sampleTypeName=values[3];
+  let sampleTypeId=null;
+  if(body.sample_type_id){
+   const stRow=(await db.query('SELECT id,name FROM lab_sample_types WHERE id=$1',[id(body.sample_type_id)])).rows[0];
+   if(!stRow)fail(400,'Selected sample type does not exist.');
+   sampleTypeId=stRow.id;
+   sampleTypeName=stRow.name;
+  }else{
+   const upserted=(await db.query('INSERT INTO lab_sample_types(name,is_active) VALUES($1,true) ON CONFLICT(name) DO UPDATE SET is_active=true RETURNING id,name',[sampleTypeName])).rows[0];
+   sampleTypeId=upserted.id;
+   sampleTypeName=upserted.name;
+  }
+  values[3]=sampleTypeName;
+  const isPublished=body.is_published===undefined?true:Boolean(body.is_published);
+  return {sampleTypeId,isPublished};
+ }
  router.post('/admin/masters/:kind',admin,route(async(req,res)=>{
-  const c=masters[req.params.kind],values=validateMaster(req.params.kind,req.body);
+  const c=masters[req.params.kind];
+  let body=req.body;
+  if(req.params.kind==='tests' && body.sample_type_id && !body.sample_type){
+   const stRow=(await db.query('SELECT name FROM lab_sample_types WHERE id=$1',[id(body.sample_type_id)])).rows[0];
+   if(stRow)body={...body,sample_type:stRow.name};
+  }
+  const values=validateMaster(req.params.kind,body);
   const fields=[...c.fields,'is_active'];
+  if(req.params.kind==='tests'){
+   const {sampleTypeId,isPublished}=await resolveTestSampleAndPublish(body,values);
+   fields.push('sample_type_id','is_published');
+   values.push(sampleTypeId,isPublished);
+  }
   res.status(201).json((await db.query(`INSERT INTO ${c.table}(${fields.join(',')}) VALUES(${values.map((_,i)=>'$'+(i+1)).join(',')}) RETURNING *`,values)).rows[0]);
  }));
  router.put('/admin/masters/:kind/:id',admin,route(async(req,res)=>{
-  const c=masters[req.params.kind],values=validateMaster(req.params.kind,req.body);
-  const fields=[...c.fields,'is_active'];values.push(id(req.params.id));
+  const c=masters[req.params.kind];
+  let body=req.body;
+  if(req.params.kind==='tests' && body.sample_type_id && !body.sample_type){
+   const stRow=(await db.query('SELECT name FROM lab_sample_types WHERE id=$1',[id(body.sample_type_id)])).rows[0];
+   if(stRow)body={...body,sample_type:stRow.name};
+  }
+  const values=validateMaster(req.params.kind,body);
+  const fields=[...c.fields,'is_active'];
+  if(req.params.kind==='tests'){
+   const {sampleTypeId,isPublished}=await resolveTestSampleAndPublish(body,values);
+   fields.push('sample_type_id','is_published');
+   values.push(sampleTypeId,isPublished);
+  }
+  values.push(id(req.params.id));
   const r=await db.query(`UPDATE ${c.table} SET ${fields.map((f,i)=>f+'=$'+(i+1)).join(',')} WHERE id=$${values.length} RETURNING *`,values);
   if(!r.rowCount)fail(404,'Record not found.');res.json(r.rows[0]);
  }));
  router.post('/admin/access',admin,route(async(req,res)=>{
   let userId;
   if (req.body.create_user) {
-    const name = text(req.body.name, 100);
-    const email = String(req.body.email || '').toLowerCase().trim();
-    const phone = String(req.body.phone || '').replace(/\s/g, '');
-    const password = String(req.body.password || '');
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Enter a valid email address.');
-    if (!phone || phone.length < 8) fail(400, 'Enter a valid phone number.');
-    if (!password || password.length < 6) fail(400, 'Password must be at least 6 characters.');
+    const name = validatePersonName(text(req.body.name, 100), { label: 'Name', field: 'name' });
+    const email = validateEmailAddress(req.body.email, { required: true, field: 'email' });
+    const phone = validateMobileNumber(req.body.phone, { required: true, allowInternational: true, field: 'phone' });
+    const password = validateStrongPassword(String(req.body.password || ''), { field: 'password' });
     
     const existingUser = (await db.query('SELECT id FROM users WHERE email = $1', [email])).rows[0];
     const hash = await bcrypt.hash(password, 10);
@@ -134,25 +227,29 @@ function createLabRouter(db) {
  }));
  router.delete('/admin/access/:id',admin,route(async(req,res)=>{await db.query('DELETE FROM lab_memberships WHERE user_id=$1',[id(req.params.id)]);res.json({success:true});}));
  router.post('/bookings',route(async(req,res)=>{
-  const body=req.body,key=uuid(body.request_key),area=id(body.area_id),name=text(body.patient_name,100),phone=text(body.phone,20),address=text(body.address,1000);
+  const body=req.body,key=uuid(body.request_key),area=id(body.area_id),name=validatePersonName(body.patient_name,{label:'Patient name',field:'patient_name'}),phone=validateMobileNumber(body.phone,{required:true,allowInternational:true,field:'phone'}),address=text(body.address,1000);
+  const collectionMode=body.collection_mode===undefined?'home':String(body.collection_mode).trim().toLowerCase();
+  if(!['home','lab'].includes(collectionMode))fail(400,'Choose home collection or lab visit.','collection_mode');
   if(body.patient_user_id && !req.user.isadmin)fail(403,'Only an administrator can book for another account.');
   const patientUser=body.patient_user_id?id(body.patient_user_id):req.user.id;
-  if(!/^\+?[0-9 ()-]{8,20}$/.test(phone))fail(400,'Enter a valid phone number.');
-  const when=new Date(body.collection_at);if(!Number.isFinite(when.getTime()) || when<=new Date() || when>Date.now()+90*86400000)fail(400,'Choose a collection time within the next 90 days.');
+  const when=new Date(body.collection_at);if(!Number.isFinite(when.getTime()) || when<=new Date() || when>Date.now()+90*86400000)fail(400,'Choose a collection time within the next 90 days.','collection_at');
   if(!Array.isArray(body.test_ids)||!body.test_ids.length||body.test_ids.length>30)fail(400,'Select 1–30 tests or packages.');
   const ids=[...new Set(body.test_ids.map(id))];
   const result=await tx(async c=>{
    await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[`${patientUser}:${key}`]);
    const prior=(await c.query('SELECT * FROM lab_bookings WHERE user_id=$1 AND request_key=$2',[patientUser,key])).rows[0];if(prior)return prior;
    const a=(await c.query('SELECT * FROM lab_areas WHERE id=$1 AND is_active FOR SHARE',[area])).rows[0];if(!a)fail(409,'This area is unavailable.');
-   const tests=(await c.query('SELECT * FROM lab_tests WHERE id=ANY($1::bigint[]) AND is_active FOR SHARE',[ids])).rows;
+   const tests=(await c.query('SELECT * FROM lab_tests WHERE id=ANY($1::bigint[]) AND is_active AND is_published FOR SHARE',[ids])).rows;
    if(tests.length!==ids.length)fail(409,'A selected test is unavailable. Refresh and select again.');
-   const noHome=tests.find(t=>t.home_collection===false);
-   if(noHome)fail(400,`Yeh service home available nahi hai "${noHome.name}" ke liye. Kripya nearest diagnostic lab me jaakar test karwayen.`);
-   const total=(tests.reduce((sum,t)=>sum+Math.round(Number(t.price)*100),Math.round(Number(a.collection_fee)*100)))/100;
-   const b=(await c.query('INSERT INTO lab_bookings(user_id,request_key,patient_name,phone,address,area_id,collection_at,total,collection_fee) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',[patientUser,key,name,phone,address,area,when,total,a.collection_fee])).rows[0];
+   if(collectionMode==='home'){
+    const noHome=tests.find(t=>t.home_collection===false);
+    if(noHome)fail(400,`Yeh service home available nahi hai "${noHome.name}" ke liye. Kripya nearest diagnostic lab me jaakar test karwayen.`);
+   }
+   const collectionFee=collectionMode==='lab'?0:Number(a.collection_fee);
+   const total=(tests.reduce((sum,t)=>sum+Math.round(Number(t.price)*100),Math.round(collectionFee*100)))/100;
+   const b=(await c.query('INSERT INTO lab_bookings(user_id,request_key,patient_name,phone,address,area_id,collection_at,total,collection_fee,collection_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *',[patientUser,key,name,phone,address,area,when,total,collectionFee,collectionMode])).rows[0];
    for(const t of tests)await c.query('INSERT INTO lab_booking_items(booking_id,test_id,name,price) VALUES($1,$2,$3,$4)',[b.id,t.id,t.name,t.price]);
-   await event(c,b.id,req.user.id,'confirmed','Booking confirmed. Cash on collection.');return b;
+   await event(c,b.id,req.user.id,'confirmed',collectionMode==='lab'?'Booking confirmed (Lab Visit - No Home Collection Charges). Pay at lab.':'Booking confirmed. Cash on collection.');return b;
   });res.status(201).json(result);
  }));
  router.get('/bookings',route(async(req,res)=>{
@@ -236,7 +333,51 @@ function createLabRouter(db) {
    await c.query(`UPDATE lab_bookings SET ${party}_settled=true WHERE id=$1`,[b.id]);await event(c,b.id,req.user.id,b.status,`${party} settlement recorded: INR ${b[party+'_due']}. ${note}`);return {success:true};
   }));
  }));
- router.use((error,req,res,next)=>{if(res.headersSent)return next(error);const status=error.status || (['23503','23514','23505'].includes(error.code)?400:500);if(status===500)console.error('Lab API:',error.code||error.message);res.status(status).json({message:error.status?error.message:status===400?'Check the selected records and values.':'Lab service could not complete the request.'});});
+ router.use((error,req,res,next)=>{if(res.headersSent)return next(error);const status=error.status || (['23503','23514','23505'].includes(error.code)?400:500);if(status>=500)console.error('Lab API:',error.code||error.message,error.stack||'');res.status(status).json({message:error.status?error.message:status===400?'Check the selected records and values.':'Lab service could not complete the request.',...(error.field?{field:error.field}:{})});});
  return router;
 }
-module.exports={createLabRouter,transitions,validateMaster,pdfContent};
+function createDiagnosticTestsRouter(db) {
+ const router=express.Router();
+ const route=fn=>async(req,res,next)=>{try{await fn(req,res);}catch(e){next(e);}};
+ router.get('/sample-types',route(async(req,res)=>{
+  const r=await db.query(`SELECT st.id,st.name,st.name AS sample_type,st.description,COUNT(t.id)::integer AS test_count
+   FROM lab_sample_types st
+   JOIN lab_tests t ON (t.sample_type_id=st.id OR LOWER(TRIM(t.sample_type))=LOWER(TRIM(st.name)))
+   WHERE st.is_active AND t.is_active AND t.is_published
+   GROUP BY st.id,st.name,st.description
+   ORDER BY st.name`);
+  res.json({sample_types:r.rows});
+ }));
+ router.get('/',route(async(req,res)=>{
+  const conditions=['t.is_active','t.is_published'];
+  const params=[];
+  if(req.query.sampleTypeId && String(req.query.sampleTypeId).trim()){
+   params.push(id(req.query.sampleTypeId));
+   conditions.push(`(t.sample_type_id = $${params.length} OR LOWER(TRIM(t.sample_type)) = (SELECT LOWER(TRIM(name)) FROM lab_sample_types WHERE id = $${params.length}))`);
+  }else if(req.query.sample_type && String(req.query.sample_type).trim() && String(req.query.sample_type).trim().toLowerCase()!=='all'){
+   params.push(String(req.query.sample_type).trim());
+   conditions.push(`(LOWER(TRIM(t.sample_type)) = LOWER(TRIM($${params.length})) OR LOWER(TRIM(st.name)) = LOWER(TRIM($${params.length})))`);
+  }
+  if(req.query.kind && ['test','package'].includes(String(req.query.kind).trim())){
+   params.push(String(req.query.kind).trim());
+   conditions.push(`t.kind = $${params.length}`);
+  }
+  if(req.query.search && String(req.query.search).trim()){
+   params.push(`%${String(req.query.search).trim()}%`);
+   conditions.push(`(t.name ILIKE $${params.length} OR t.includes ILIKE $${params.length})`);
+  }
+  const r=await db.query(`SELECT t.id,t.name,t.kind,t.price,COALESCE(st.name,t.sample_type) AS sample_type,t.sample_type_id,t.preparation,t.includes,t.turnaround_hours,t.home_collection,t.is_active,t.is_published
+   FROM lab_tests t LEFT JOIN lab_sample_types st ON st.id=t.sample_type_id
+   WHERE ${conditions.join(' AND ')} ORDER BY t.name`,params);
+  res.json({tests:r.rows});
+ }));
+ router.get('/:id',route(async(req,res)=>{
+  const testId=id(req.params.id);
+  const r=await db.query('SELECT id,name,kind,price,sample_type,sample_type_id,preparation,includes,turnaround_hours,home_collection,is_active,is_published FROM lab_tests WHERE id=$1 AND is_active AND is_published',[testId]);
+  if(!r.rows[0])fail(404,'Diagnostic test not found.');
+  res.json({test:r.rows[0]});
+ }));
+ router.use((error,req,res,next)=>{if(res.headersSent)return next(error);const status=error.status||500;if(status>=500)console.error('Diagnostic Tests API:',error.code||error.message);res.status(status).json({message:error.status?error.message:'Diagnostic tests service could not complete the request.'});});
+ return router;
+}
+module.exports={createLabRouter,createDiagnosticTestsRouter,transitions,validateMaster,pdfContent};

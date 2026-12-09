@@ -12,6 +12,8 @@ import {
   Search,
   Upload,
 } from 'lucide-react';
+import FieldError from '@/components/ui/FieldError';
+import { validateFile } from '@/lib/form-validation';
 
 export const grad = 'linear-gradient(90deg, #2563eb, #10b981)';
 export const gradCard = 'linear-gradient(135deg, #2563eb, #0891b2 55%, #10b981)';
@@ -215,7 +217,7 @@ export function Field({ label, required, error, children }) {
         {label} {required && <span className="text-rose-500">*</span>}
       </label>
       {children}
-      {error && <p className="text-xs text-rose-600">{error}</p>}
+      <FieldError error={error} />
     </div>
   );
 }
@@ -339,38 +341,54 @@ export function DocumentPreviewModal({ doc, onClose, onVerify }) {
   );
 }
 
-export function FileUploadBox({ label = 'Upload File / Photo', accept = '*', onFileSelected, currentName }) {
+export function FileUploadBox({ label = 'Upload File / Photo', accept = '*', onFileSelected, currentName, maxBytes = 5 * 1024 * 1024 }) {
+  const [fileError, setFileError] = React.useState('');
+  const allowedTypes = accept === 'image/*'
+    ? ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
+    : accept && accept.includes('.pdf')
+      ? ['application/pdf', 'image/jpeg', 'image/png', 'image/webp']
+      : null;
+
   return (
-    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-dashed border-blue-300 bg-blue-50/40 px-4 py-3 text-sm hover:bg-blue-50 transition-colors">
-      <div className="flex items-center gap-2.5 min-w-0">
-        <Upload className="h-4 w-4 text-blue-600 shrink-0" />
-        <span className="truncate font-medium text-slate-700">
-          {currentName || label}
+    <div>
+      <label className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-dashed ${fileError ? 'border-red-500 bg-red-50/40' : 'border-blue-300 bg-blue-50/40'} px-4 py-3 text-sm hover:bg-blue-50 transition-colors`}>
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Upload className="h-4 w-4 text-blue-600 shrink-0" />
+          <span className="truncate font-medium text-slate-700">
+            {currentName || label}
+          </span>
+        </div>
+        <span className="rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-blue-700 border border-blue-200 shrink-0">
+          Browse
         </span>
-      </div>
-      <span className="rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-blue-700 border border-blue-200 shrink-0">
-        Browse
-      </span>
-      <input
-        type="file"
-        accept={accept}
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (!file) return;
-          const sizeStr =
-            file.size > 1024 * 1024
-              ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
-              : `${Math.max(1, Math.round(file.size / 1024))} KB`;
-          if (file.type.startsWith('image/')) {
-            const reader = new FileReader();
-            reader.onload = () => onFileSelected({ fileName: file.name, fileSize: sizeStr, dataUrl: reader.result });
-            reader.readAsDataURL(file);
-          } else {
-            onFileSelected({ fileName: file.name, fileSize: sizeStr, dataUrl: '' });
-          }
-        }}
-      />
-    </label>
+        <input
+          type="file"
+          accept={accept}
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            const fErr = validateFile(file, { required: false, allowedTypes, maxBytes, label: 'File' });
+            if (fErr) {
+              setFileError(fErr);
+              return;
+            }
+            setFileError('');
+            const sizeStr =
+              file.size > 1024 * 1024
+                ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+                : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+            if (file.type.startsWith('image/')) {
+              const reader = new FileReader();
+              reader.onload = () => onFileSelected({ fileName: file.name, fileSize: sizeStr, dataUrl: reader.result });
+              reader.readAsDataURL(file);
+            } else {
+              onFileSelected({ fileName: file.name, fileSize: sizeStr, dataUrl: '' });
+            }
+          }}
+        />
+      </label>
+      <FieldError error={fileError} />
+    </div>
   );
 }

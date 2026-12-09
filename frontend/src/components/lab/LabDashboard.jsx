@@ -5,9 +5,24 @@ import Link from 'next/link';
 import {
   FlaskConical, RefreshCw, Plus, ArrowUpRight, X, Download, Search,
   CheckCircle2, Clock, FileText, AlertCircle, ShieldCheck, MapPin, Phone,
-  FileCheck2, ArrowRight, Check
+  FileCheck2, ArrowRight, Check, Eye, EyeOff
 } from 'lucide-react';
 import { labApi, labTabs, labStatuses, title, rupees } from '@/lib/lab-api';
+import FieldError from '@/components/ui/FieldError';
+import {
+  validateRequired,
+  validateName,
+  validateMobile,
+  validateEmail,
+  validatePassword,
+  validatePincode,
+  validateAddress,
+  validateSelect,
+  validateNumber,
+  sanitizePhoneInput,
+  focusFirstInvalidField,
+  inputErrorBorder,
+} from '@/lib/form-validation';
 
 const input = 'w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-300';
 const button = 'inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors';
@@ -33,7 +48,7 @@ const fields = {
  areas: [['name','Village / service area'],['pincode','Pincode'],['collection_fee','Home collection fee (INR)','number']],
 };
 
-function Field({ label, children }) { return <label className="block space-y-1.5 text-sm font-medium text-slate-600"><span>{label}</span>{children}</label>; }
+function Field({ label, error, children }) { return <label className="block space-y-1.5 text-sm font-medium text-slate-600"><span>{label}</span>{children}<FieldError error={error} /></label>; }
 function Empty({ children }) { return <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">{children}</div>; }
 function Status({ value }) {
  return <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
@@ -74,19 +89,50 @@ export function MasterForm({ kind, item, masters, onSave, onCancel, busy }) {
   ...(form.sample_type ? [form.sample_type] : [])
  ])).filter(Boolean);
  const [customSampleMode, setCustomSampleMode] = useState(false);
+ const [errors, setErrors] = useState({});
+ const formRef = useRef(null);
 
- return <form className={card+' space-y-4'} onSubmit={e=>{e.preventDefault();onSave(form);}}>
+ const validateField = (key, data = form) => {
+  if (key === 'name') return validateRequired(data.name, 'Name');
+  if (key === 'phone') return validateMobile(data.phone, { required: true, allowInternational: true, label: 'Phone number' });
+  if (key === 'pincode') return validatePincode(data.pincode, { required: true, label: 'Pincode' });
+  if (key === 'address') return validateAddress(data.address, { required: true, minLength: 3, label: 'Address' });
+  if (key === 'price' || key === 'collection_fee') return validateNumber(data[key], { required: true, min: 0, label: key === 'price' ? 'Price' : 'Collection fee' });
+  if (key === 'turnaround_hours') return validateNumber(data.turnaround_hours, { required: true, min: 1, integer: true, label: 'Turnaround hours' });
+  if (key === 'sample_type') return validateRequired(data.sample_type, 'Sample / Specimen type');
+  if (key === 'kind') return validateSelect(data.kind, 'Type');
+  if (key === 'area_id') return validateSelect(data.area_id, 'Service area');
+  return '';
+ };
+
+ const handleMasterSubmit = (e) => {
+  e.preventDefault();
+  const nextErrors = {};
+  for (const [key] of fields[kind]) {
+   const msg = validateField(key);
+   if (msg) nextErrors[key] = msg;
+  }
+  setErrors(nextErrors);
+  if (Object.keys(nextErrors).length > 0) {
+   focusFirstInvalidField(nextErrors, formRef.current);
+   return;
+  }
+  onSave(form);
+ };
+
+ return <form ref={formRef} noValidate className={card+' space-y-4'} onSubmit={handleMasterSubmit}>
   <div className="flex items-center justify-between"><h3 className="font-bold text-slate-900">{item?'Edit':'Add'} {kind==='tests'?'test / package':title(kind)}</h3><button type="button" onClick={onCancel} aria-label="Close form"><X size={18}/></button></div>
-  <div className="grid gap-4 sm:grid-cols-2">{fields[kind].map(([key,label,type])=><Field key={key} label={label}>
+  <div className="grid gap-4 sm:grid-cols-2">{fields[kind].map(([key,label,type])=><Field key={key} label={label} error={errors[key]}>
    {type==='sample_type' ? (
     customSampleMode ? (
      <div className="flex gap-2">
-      <input className={input} required placeholder="Enter specimen type" value={form.sample_type||''} onChange={e=>setForm({...form,sample_type:e.target.value})}/>
+      <input name={key} className={inputErrorBorder(errors[key], input)} required placeholder="Enter specimen type" value={form.sample_type||''} onChange={e=>{const next={...form,sample_type:e.target.value};setForm(next);if(errors[key])setErrors(p=>({...p,[key]:validateField(key,next)}));}} onBlur={()=>setErrors(p=>({...p,[key]:validateField(key)}))}/>
       <button type="button" className={secondary} onClick={()=>setCustomSampleMode(false)}>List</button>
      </div>
     ) : (
      <select
-      className={input}
+      name={key}
+      className={inputErrorBorder(errors[key], input)}
       required
       value={form.sample_type||''}
       onChange={e=>{
@@ -94,7 +140,9 @@ export function MasterForm({ kind, item, masters, onSave, onCancel, busy }) {
         setCustomSampleMode(true);
         setForm({...form,sample_type:''});
        }else{
-        setForm({...form,sample_type:e.target.value});
+        const next={...form,sample_type:e.target.value};
+        setForm(next);
+        setErrors(p=>({...p,[key]:validateField(key,next)}));
        }
       }}
      >
@@ -103,14 +151,14 @@ export function MasterForm({ kind, item, masters, onSave, onCancel, busy }) {
       <option value="__custom__">+ Enter custom specimen type…</option>
      </select>
     )
-   ) : type==='kind'||type==='areas'||type==='home_collection'?<select className={input} required value={type==='home_collection'?(form.home_collection!==false?'yes':'no'):(form[key]||'')} onChange={e=>setForm({...form,[key]:type==='home_collection'?(e.target.value==='yes'):e.target.value})}>
+   ) : type==='kind'||type==='areas'||type==='home_collection'?<select name={key} className={inputErrorBorder(errors[key], input)} required value={type==='home_collection'?(form.home_collection!==false?'yes':'no'):(form[key]||'')} onChange={e=>{const next={...form,[key]:type==='home_collection'?(e.target.value==='yes'):e.target.value};setForm(next);if(type!=='home_collection')setErrors(p=>({...p,[key]:validateField(key,next)}));}}>
     {type==='home_collection' ? <>
       <option value="yes">Yes - Home Collection Available (Doorstep pickup)</option>
       <option value="no">No - Service NOT available in home service (Lab Visit Only)</option>
     </> : <>
       <option value="">Select</option>{(type==='kind'?[{id:'test',name:'Test'},{id:'package',name:'Health package'}]:masters.areas).map(o=><option key={o.id} value={o.id}>{o.name}</option>)}
     </>}
-   </select>:type==='textarea'?<textarea className={input} rows={3} maxLength={2000} required={key==='address'} value={form[key]||''} onChange={e=>setForm({...form,[key]:e.target.value})}/>:<input className={input} type={type||'text'} min={key==='turnaround_hours'?1:0} step={key==='turnaround_hours'?1:'0.01'} maxLength={500} required value={form[key]??''} onChange={e=>setForm({...form,[key]:e.target.value})}/>}
+   </select>:type==='textarea'?<textarea name={key} className={inputErrorBorder(errors[key], input)} rows={3} maxLength={2000} required={key==='address'} value={form[key]||''} onChange={e=>{const next={...form,[key]:e.target.value};setForm(next);if(errors[key])setErrors(p=>({...p,[key]:validateField(key,next)}));}} onBlur={()=>{if(key==='address')setErrors(p=>({...p,[key]:validateField(key)}));}}/>:<input name={key} className={inputErrorBorder(errors[key], input)} type={type||'text'} min={key==='turnaround_hours'?1:0} step={key==='turnaround_hours'?1:'0.01'} maxLength={500} required value={form[key]??''} onChange={e=>{const val=key==='phone'?sanitizePhoneInput(e.target.value,{allowInternational:true}):key==='pincode'?e.target.value.replace(/\D/g,'').slice(0,6):e.target.value;const next={...form,[key]:val};setForm(next);if(errors[key])setErrors(p=>({...p,[key]:validateField(key,next)}));}} onBlur={()=>setErrors(p=>({...p,[key]:validateField(key)}))}/>}
   </Field>)}</div>
   <div className="flex flex-wrap gap-5">
    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.is_active} onChange={e=>setForm({...form,is_active:e.target.checked})}/> Active and available</label>
@@ -123,17 +171,56 @@ export function MasterForm({ kind, item, masters, onSave, onCancel, busy }) {
 export function BookingForm({ catalog, users, onCreated, onCancel }) {
  const [form,setForm]=useState({patient_name:'',phone:'',address:'',area_id:'',collection_at:''});
  const [selected,setSelected]=useState([]),[search,setSearch]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const [fieldErrors,setFieldErrors]=useState({});
  const requestKey=useRef(null);
+ const formRef=useRef(null);
  const area=catalog.areas.find(a=>String(a.id)===form.area_id);
  const total=catalog.tests.filter(t=>selected.includes(t.id)).reduce((sum,t)=>sum+Number(t.price),Number(area?.collection_fee||0));
- const submit=async e=>{e.preventDefault();setError('');setBusy(true);try{
-  requestKey.current ||= crypto.randomUUID();
-  const result=await labApi('/bookings',{method:'POST',body:{...form,collection_at:new Date(form.collection_at).toISOString(),test_ids:selected,request_key:requestKey.current}});
-  onCreated(result);
- }catch(e){setError(e.message);}finally{setBusy(false);}};
- return <form onSubmit={submit} className={card+' space-y-5'}>
+
+ const validateBookingField = (key, data = form) => {
+  if (key === 'patient_user_id' && users) return validateSelect(data.patient_user_id, 'Patient account');
+  if (key === 'patient_name') return validateName(data.patient_name, { required: true, label: 'Patient name' });
+  if (key === 'phone') return validateMobile(data.phone, { required: true, allowInternational: true, label: 'Mobile number' });
+  if (key === 'address') return validateAddress(data.address, { required: true, minLength: 5, label: 'Full collection address' });
+  if (key === 'collection_at') {
+   if (!data.collection_at) return 'Collection date & time is required.';
+   const dt = new Date(data.collection_at);
+   if (!Number.isFinite(dt.getTime()) || dt <= new Date() || dt > new Date(Date.now() + 90 * 86400000)) {
+    return 'Choose a future collection time within 90 days.';
+   }
+   return '';
+  }
+  if (key === 'area_id') return validateSelect(data.area_id, 'Service area');
+  return '';
+ };
+
+ const submit=async e=>{
+  e.preventDefault();
+  setError('');
+  const errs = {};
+  if (!selected.length) errs.tests = 'Select at least 1 diagnostic test.';
+  for (const k of [...(users ? ['patient_user_id'] : []), 'patient_name', 'phone', 'address', 'collection_at', 'area_id']) {
+   const msg = validateBookingField(k);
+   if (msg) errs[k] = msg;
+  }
+  setFieldErrors(errs);
+  if (Object.keys(errs).length > 0) {
+   focusFirstInvalidField(errs, formRef.current);
+   return;
+  }
+  setBusy(true);
+  try{
+   requestKey.current ||= crypto.randomUUID();
+   const result=await labApi('/bookings',{method:'POST',body:{...form,patient_name:form.patient_name.trim(),collection_at:new Date(form.collection_at).toISOString(),test_ids:selected,request_key:requestKey.current}});
+   onCreated(result);
+  }catch(err){
+   if(err.field)setFieldErrors(p=>({...p,[err.field]:err.message}));
+   setError(err.message);
+  }finally{setBusy(false);}
+ };
+ return <form ref={formRef} noValidate onSubmit={submit} className={card+' space-y-5'}>
   <div className="flex justify-between"><h2 className="text-lg font-bold">Book a home collection</h2>{onCancel&&<button type="button" onClick={onCancel} aria-label="Close booking form"><X size={20}/></button>}</div>
-  {users&&<Field label="Patient account (receives booking and report)"><select required className={input} value={form.patient_user_id||''} onChange={e=>{requestKey.current=null;setForm({...form,patient_user_id:e.target.value});}}><option value="">Select an existing patient account</option>{users.map(u=><option key={u.id} value={u.id}>{u.name} · {u.email}</option>)}</select></Field>}
+  {users&&<Field label="Patient account (receives booking and report)" error={fieldErrors.patient_user_id}><select name="patient_user_id" required className={inputErrorBorder(fieldErrors.patient_user_id, input)} value={form.patient_user_id||''} onChange={e=>{requestKey.current=null;const next={...form,patient_user_id:e.target.value};setForm(next);setFieldErrors(p=>({...p,patient_user_id:validateBookingField('patient_user_id',next)}));}}><option value="">Select an existing patient account</option>{users.map(u=><option key={u.id} value={u.id}>{u.name} · {u.email}</option>)}</select></Field>}
   <input className={input} aria-label="Search tests" placeholder="Search tests and health packages" value={search} onChange={e=>setSearch(e.target.value)}/>
   {!catalog.tests.length?<Empty>No tests are available yet. Please check again later.</Empty>:<div className="grid max-h-80 gap-3 overflow-y-auto sm:grid-cols-2">{catalog.tests.filter(t=>t.name.toLowerCase().includes(search.toLowerCase())).map(t=>{
     const isHomeAvail = t.home_collection !== false;
@@ -192,12 +279,13 @@ export function BookingForm({ catalog, users, onCreated, onCancel }) {
       </div>
     );
   })}</div>}
-  <div className="grid gap-4 sm:grid-cols-2">{[['patient_name','Patient name','text'],['phone','Mobile number','tel'],['address','Full collection address','text'],['collection_at','Collection date & time','datetime-local']].map(([key,label,type])=><Field key={key} label={label}><input required className={input} type={type} value={form[key]} onChange={e=>{requestKey.current=null;setForm({...form,[key]:e.target.value});}}/></Field>)}
-   <Field label="Village / service area"><select required className={input} value={form.area_id} onChange={e=>{requestKey.current=null;setForm({...form,area_id:e.target.value});}}><option value="">Select service area</option>{catalog.areas.map(a=><option key={a.id} value={a.id}>{a.name} · {a.pincode}</option>)}</select></Field>
+  <FieldError error={fieldErrors.tests} />
+  <div className="grid gap-4 sm:grid-cols-2">{[['patient_name','Patient name','text'],['phone','Mobile number','tel'],['address','Full collection address','text'],['collection_at','Collection date & time','datetime-local']].map(([key,label,type])=><Field key={key} label={label} error={fieldErrors[key]}><input name={key} required className={inputErrorBorder(fieldErrors[key], input)} type={type} value={form[key]} onChange={e=>{requestKey.current=null;const val=key==='phone'?sanitizePhoneInput(e.target.value,{allowInternational:true}):e.target.value;const next={...form,[key]:val};setForm(next);if(fieldErrors[key])setFieldErrors(p=>({...p,[key]:validateBookingField(key,next)}));}} onBlur={()=>setFieldErrors(p=>({...p,[key]:validateBookingField(key)}))}/></Field>)}
+   <Field label="Village / service area" error={fieldErrors.area_id}><select name="area_id" required className={inputErrorBorder(fieldErrors.area_id, input)} value={form.area_id} onChange={e=>{requestKey.current=null;const next={...form,area_id:e.target.value};setForm(next);setFieldErrors(p=>({...p,area_id:validateBookingField('area_id',next)}));}}><option value="">Select service area</option>{catalog.areas.map(a=><option key={a.id} value={a.id}>{a.name} · {a.pincode}</option>)}</select></Field>
   </div>
   <div className="rounded-xl bg-slate-50 p-4"><p className="font-bold">Total: {rupees(total)}</p><p className="mt-1 text-sm text-slate-600">Includes {rupees(area?.collection_fee)} home collection fee. Pay cash on collection.</p></div>
   {error&&<p role="alert" className="text-sm text-red-600">{error}</p>}
-  <button className={button} disabled={busy||!selected.length||!area}>{busy?'Booking…':'Confirm booking'}</button>
+  <button className={button} disabled={busy}>{busy?'Booking…':'Confirm booking'}</button>
  </form>;
 }
 
@@ -206,6 +294,10 @@ export function BookingDetail({ booking:b, session, masters, onRefresh, onClose 
  const [assignment,setAssignment]=useState({collector_id:b.collector_id||'',laboratory_id:b.laboratory_id||'',collector_due:b.collector_due,lab_due:b.lab_due});
  const [barcode,setBarcode]=useState(''),[note,setNote]=useState(''),[paid,setPaid]=useState(b.paid_amount);
  const [checklist,setChecklist]=useState({barcodeVerified:false,specimenIntegrity:false,patientMatched:false});
+ const [assignErrors,setAssignErrors]=useState({});
+ const [paymentErrors,setPaymentErrors]=useState({});
+ const assignFormRef=useRef(null);
+ const paymentFormRef=useRef(null);
  const admin=!!session?.user?.isadmin, collector=!!session?.membership?.collector_id&&String(session.membership.collector_id)===String(b.collector_id), lab=!!session?.membership?.laboratory_id&&String(session.membership.laboratory_id)===String(b.laboratory_id), owner=String(session?.user?.id)===String(b.user_id);
  
  const refreshEvents=useCallback(()=>labApi(`/bookings/${b.id}/events`).then(setEvents).catch(e=>setError(e.message)),[b.id]);
@@ -300,12 +392,24 @@ export function BookingDetail({ booking:b, session, masters, onRefresh, onClose 
   </div>
 
   {/* Admin Assignment */}
-  {admin&&['confirmed','assigned'].includes(b.status)&&<form className="space-y-3 rounded-xl border border-slate-200 p-4" onSubmit={e=>{e.preventDefault();act('assign',assignment);}}>
+  {admin&&['confirmed','assigned'].includes(b.status)&&<form ref={assignFormRef} noValidate className="space-y-3 rounded-xl border border-slate-200 p-4" onSubmit={e=>{
+    e.preventDefault();
+    const errs = {
+      collector_id: validateSelect(assignment.collector_id, 'Collector'),
+      laboratory_id: validateSelect(assignment.laboratory_id, 'Laboratory'),
+      collector_due: validateNumber(assignment.collector_due, { required: true, min: 0, label: 'Collector due' }),
+      lab_due: validateNumber(assignment.lab_due, { required: true, min: 0, label: 'Lab due' }),
+    };
+    const filtered = Object.fromEntries(Object.entries(errs).filter(([,v])=>Boolean(v)));
+    setAssignErrors(filtered);
+    if (Object.keys(filtered).length > 0) { focusFirstInvalidField(filtered, assignFormRef.current); return; }
+    act('assign',assignment);
+  }}>
    <h3 className="font-semibold text-slate-900">Assign collection & laboratory</h3>
    <div className="grid gap-3 sm:grid-cols-2">
-    <Field label="Collector in this area"><select required className={input} value={assignment.collector_id} onChange={e=>setAssignment({...assignment,collector_id:e.target.value})}><option value="">Choose collector</option>{masters.collectors.filter(c=>c.is_active&&String(c.area_id)===String(b.area_id)).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
-    <Field label="Laboratory"><select required className={input} value={assignment.laboratory_id} onChange={e=>setAssignment({...assignment,laboratory_id:e.target.value})}><option value="">Choose laboratory</option>{masters.laboratories.filter(l=>l.is_active).map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></Field>
-    {['collector_due','lab_due'].map(key=><Field key={key} label={`${title(key)} (INR)`}><input className={input} type="number" min="0" step="0.01" required value={assignment[key]} onChange={e=>setAssignment({...assignment,[key]:e.target.value})}/></Field>)}
+    <Field label="Collector in this area" error={assignErrors.collector_id}><select name="collector_id" required className={inputErrorBorder(assignErrors.collector_id, input)} value={assignment.collector_id} onChange={e=>{setAssignment({...assignment,collector_id:e.target.value});setAssignErrors(p=>({...p,collector_id:validateSelect(e.target.value,'Collector')}));}}><option value="">Choose collector</option>{masters.collectors.filter(c=>c.is_active&&String(c.area_id)===String(b.area_id)).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+    <Field label="Laboratory" error={assignErrors.laboratory_id}><select name="laboratory_id" required className={inputErrorBorder(assignErrors.laboratory_id, input)} value={assignment.laboratory_id} onChange={e=>{setAssignment({...assignment,laboratory_id:e.target.value});setAssignErrors(p=>({...p,laboratory_id:validateSelect(e.target.value,'Laboratory')}));}}><option value="">Choose laboratory</option>{masters.laboratories.filter(l=>l.is_active).map(l=><option key={l.id} value={l.id}>{l.name}</option>)}</select></Field>
+    {['collector_due','lab_due'].map(key=><Field key={key} label={`${title(key)} (INR)`} error={assignErrors[key]}><input name={key} className={inputErrorBorder(assignErrors[key], input)} type="number" min="0" step="0.01" required value={assignment[key]} onChange={e=>{setAssignment({...assignment,[key]:e.target.value});if(assignErrors[key])setAssignErrors(p=>({...p,[key]:validateNumber(e.target.value,{required:true,min:0,label:title(key)})}));}}/></Field>)}
    </div>
    <button disabled={busy} className={button}>Save assignment</button>
   </form>}
@@ -401,9 +505,19 @@ export function BookingDetail({ booking:b, session, masters, onRefresh, onClose 
   {admin&&<div className="space-y-3 rounded-xl bg-slate-50 p-4">
    <h3 className="font-semibold">Payments & settlements</h3>
    <p className="text-sm">Total {rupees(b.total)} · Paid {rupees(b.paid_amount)}</p>
-   <form onSubmit={e=>{e.preventDefault();act('payment',{paid_amount:paid,note});}} className="space-y-3">
-    <Field label="Total cash received (INR)"><input required className={input} type="number" min="0" max={b.total} step="0.01" value={paid} onChange={e=>setPaid(e.target.value)}/></Field>
-    <Field label="Receipt / refund reference"><input required className={input} maxLength={500} value={note} onChange={e=>setNote(e.target.value)}/></Field>
+   <form ref={paymentFormRef} noValidate onSubmit={e=>{
+     e.preventDefault();
+     const errs = {
+       paid_amount: validateNumber(paid, { required: true, min: 0, max: Number(b.total), label: 'Cash received' }),
+       note: validateRequired(note, 'Receipt / refund reference'),
+     };
+     const filtered = Object.fromEntries(Object.entries(errs).filter(([,v])=>Boolean(v)));
+     setPaymentErrors(filtered);
+     if (Object.keys(filtered).length > 0) { focusFirstInvalidField(filtered, paymentFormRef.current); return; }
+     act('payment',{paid_amount:paid,note:note.trim()});
+   }} className="space-y-3">
+    <Field label="Total cash received (INR)" error={paymentErrors.paid_amount}><input name="paid_amount" required className={inputErrorBorder(paymentErrors.paid_amount, input)} type="number" min="0" max={b.total} step="0.01" value={paid} onChange={e=>{setPaid(e.target.value);if(paymentErrors.paid_amount)setPaymentErrors(p=>({...p,paid_amount:validateNumber(e.target.value,{required:true,min:0,max:Number(b.total),label:'Cash received'})}));}}/></Field>
+    <Field label="Receipt / refund reference" error={paymentErrors.note}><input name="note" required className={inputErrorBorder(paymentErrors.note, input)} maxLength={500} value={note} onChange={e=>{setNote(e.target.value);if(paymentErrors.note)setPaymentErrors(p=>({...p,note:validateRequired(e.target.value,'Receipt / refund reference')}));}}/></Field>
     <button disabled={busy||b.status==='cancelled'} className={secondary}>Record payment</button>
    </form>
    {['collector','lab'].map(party=><div key={party} className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3"><span className="text-sm">{title(party)}: {rupees(b[party+'_due'])}</span><button className={secondary} disabled={busy||b[party+'_settled']||b.status!=='report_ready'||Number(b.paid_amount)<Number(b.total)||!note.trim()} onClick={()=>act('settle',{party,note})}>{b[party+'_settled']?'Settlement recorded':'Record settlement'}</button></div>)}
@@ -440,9 +554,14 @@ export default function LabDashboard({ tab='overview' }) {
  const [access,setAccess]=useState({user_id:'',role:'laboratory',target:''});
  const [staffMode,setStaffMode]=useState('create');
  const [newStaff,setNewStaff]=useState({name:'',email:'',phone:'',password:'',role:'laboratory',target:''});
+ const [staffErrors,setStaffErrors]=useState({});
+ const [connectErrors,setConnectErrors]=useState({});
+ const [showStaffPwd,setShowStaffPwd]=useState(false);
+ const staffFormRef=useRef(null);
+ const connectFormRef=useRef(null);
  const load=useCallback(async()=>{const [session,masters,bookings,analytics]=await Promise.all([labApi('/session'),labApi('/admin/masters'),labApi('/bookings'),labApi('/admin/analytics')]);setData({session,masters,bookings,analytics});},[]);
  useEffect(()=>{let active=true;load().catch(e=>{if(active)setError(e.message);}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[load]);
- async function save(path,body,method='POST'){setBusy(true);setError('');setNotice('');try{await labApi(path,{method,body});await load();setEdit(null);setNotice('Saved successfully.');}catch(e){setError(e.message);}finally{setBusy(false);}}
+ async function save(path,body,method='POST'){setBusy(true);setError('');setNotice('');try{await labApi(path,{method,body});await load();setEdit(null);setNotice('Saved successfully.');return true;}catch(e){setError(e.message);return false;}finally{setBusy(false);}}
  if(loading)return <div className="p-10 text-slate-500">Loading lab dashboard…</div>;
  if(!data)return <div className="p-6"><p role="alert" className="text-red-600">{error}</p><button className={secondary+' mt-3'} onClick={()=>{setLoading(true);load().catch(e=>setError(e.message)).finally(()=>setLoading(false));}}>Retry</button></div>;
  const {masters,bookings,session,analytics}=data;
@@ -534,30 +653,46 @@ export default function LabDashboard({ tab='overview' }) {
     </div>
 
     {staffMode==='create' ? (
-      <form className="space-y-4" onSubmit={async e=>{
+      <form ref={staffFormRef} noValidate className="space-y-4" onSubmit={async e=>{
         e.preventDefault();
-        await save('/admin/access',{
+        const errs = {
+          name: validateName(newStaff.name, { required: true, label: 'Staff member name' }),
+          email: validateEmail(newStaff.email, { required: true, label: 'Email address' }),
+          phone: validateMobile(newStaff.phone, { required: true, allowInternational: true, label: 'Mobile number' }),
+          password: validatePassword(newStaff.password, { required: true, requireComplexity: true, label: 'Password' }),
+          target: validateSelect(newStaff.target, 'Facility'),
+        };
+        const filtered = Object.fromEntries(Object.entries(errs).filter(([,v])=>Boolean(v)));
+        setStaffErrors(filtered);
+        if (Object.keys(filtered).length > 0) { focusFirstInvalidField(filtered, staffFormRef.current); return; }
+        const ok = await save('/admin/access',{
           create_user: true,
-          name: newStaff.name,
-          email: newStaff.email,
+          name: newStaff.name.trim(),
+          email: newStaff.email.trim().toLowerCase(),
           phone: newStaff.phone,
           password: newStaff.password,
           [newStaff.role+'_id']: newStaff.target
         });
-        setNewStaff({name:'',email:'',phone:'',password:'',role:'laboratory',target:''});
+        if (ok) {
+          setNewStaff({name:'',email:'',phone:'',password:'',role:'laboratory',target:''});
+          setStaffErrors({});
+        }
       }}>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <Field label="Staff Member Full Name">
-            <input required placeholder="e.g. Rahul Sharma" className={input} value={newStaff.name} onChange={e=>setNewStaff({...newStaff,name:e.target.value})}/>
+          <Field label="Staff Member Full Name *" error={staffErrors.name}>
+            <input name="name" required placeholder="e.g. Rahul Sharma" className={inputErrorBorder(staffErrors.name, input)} value={newStaff.name} onChange={e=>{const n={...newStaff,name:e.target.value};setNewStaff(n);if(staffErrors.name)setStaffErrors(p=>({...p,name:validateName(n.name,{required:true,label:'Staff member name'})}));}} onBlur={()=>setStaffErrors(p=>({...p,name:validateName(newStaff.name,{required:true,label:'Staff member name'})}))}/>
           </Field>
-          <Field label="Registered Email (Login ID)">
-            <input type="email" required placeholder="staff@example.com" className={input} value={newStaff.email} onChange={e=>setNewStaff({...newStaff,email:e.target.value})}/>
+          <Field label="Registered Email (Login ID) *" error={staffErrors.email}>
+            <input name="email" type="email" required placeholder="staff@example.com" className={inputErrorBorder(staffErrors.email, input)} value={newStaff.email} onChange={e=>{const n={...newStaff,email:e.target.value};setNewStaff(n);if(staffErrors.email)setStaffErrors(p=>({...p,email:validateEmail(n.email,{required:true,label:'Email address'})}));}} onBlur={()=>setStaffErrors(p=>({...p,email:validateEmail(newStaff.email,{required:true,label:'Email address'})}))}/>
           </Field>
-          <Field label="Mobile Phone">
-            <input required placeholder="9876543210" className={input} value={newStaff.phone} onChange={e=>setNewStaff({...newStaff,phone:e.target.value})}/>
+          <Field label="Mobile Phone *" error={staffErrors.phone}>
+            <input name="phone" type="tel" inputMode="tel" required placeholder="9876543210" className={inputErrorBorder(staffErrors.phone, input)} value={newStaff.phone} onChange={e=>{const n={...newStaff,phone:sanitizePhoneInput(e.target.value,{allowInternational:true})};setNewStaff(n);if(staffErrors.phone)setStaffErrors(p=>({...p,phone:validateMobile(n.phone,{required:true,allowInternational:true,label:'Mobile number'})}));}} onBlur={()=>setStaffErrors(p=>({...p,phone:validateMobile(newStaff.phone,{required:true,allowInternational:true,label:'Mobile number'})}))}/>
           </Field>
-          <Field label="Set Login Password">
-            <input type="password" required minLength={6} placeholder="Min 6 characters" className={input} value={newStaff.password} onChange={e=>setNewStaff({...newStaff,password:e.target.value})}/>
+          <Field label="Set Login Password *" error={staffErrors.password}>
+            <div className="relative">
+              <input name="password" type={showStaffPwd ? 'text' : 'password'} required placeholder="8+ chars, Aa1@" className={inputErrorBorder(staffErrors.password, input + ' pr-10')} value={newStaff.password} onChange={e=>{const n={...newStaff,password:e.target.value};setNewStaff(n);if(staffErrors.password)setStaffErrors(p=>({...p,password:validatePassword(n.password,{required:true,requireComplexity:true,label:'Password'})}));}} onBlur={()=>setStaffErrors(p=>({...p,password:validatePassword(newStaff.password,{required:true,requireComplexity:true,label:'Password'})}))}/>
+              <button type="button" aria-label={showStaffPwd ? 'Hide password' : 'Show password'} onClick={()=>setShowStaffPwd(s=>!s)} className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-600">{showStaffPwd ? <EyeOff size={16}/> : <Eye size={16}/>}</button>
+            </div>
           </Field>
           <Field label="Staff Role">
             <select className={input} value={newStaff.role} onChange={e=>setNewStaff({...newStaff,role:e.target.value,target:''})}>
@@ -565,23 +700,30 @@ export default function LabDashboard({ tab='overview' }) {
               <option value="collector">Sample Collector / Phlebotomist</option>
             </select>
           </Field>
-          <Field label="Assign Facility / Entity">
-            <select required className={input} value={newStaff.target} onChange={e=>setNewStaff({...newStaff,target:e.target.value})}>
+          <Field label="Assign Facility / Entity *" error={staffErrors.target}>
+            <select name="target" required className={inputErrorBorder(staffErrors.target, input)} value={newStaff.target} onChange={e=>{setNewStaff({...newStaff,target:e.target.value});setStaffErrors(p=>({...p,target:validateSelect(e.target.value,'Facility')}));}}>
               <option value="">Select facility</option>
               {masters[newStaff.role==='collector'?'collectors':'laboratories'].filter(x=>x.is_active).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}
             </select>
           </Field>
         </div>
-        <button className={button} disabled={busy}>Register &amp; Grant Workspace Access</button>
+        <button className={button} disabled={busy}>{busy ? 'Saving…' : 'Register & Grant Workspace Access'}</button>
       </form>
     ) : (
-      <form className="space-y-4" onSubmit={e=>{
+      <form ref={connectFormRef} noValidate className="space-y-4" onSubmit={async e=>{
         e.preventDefault();
-        save('/admin/access',{user_id:access.user_id,[access.role+'_id']:access.target});
+        const errs = {
+          user_id: validateSelect(access.user_id, 'User account'),
+          target: validateSelect(access.target, 'Facility'),
+        };
+        const filtered = Object.fromEntries(Object.entries(errs).filter(([,v])=>Boolean(v)));
+        setConnectErrors(filtered);
+        if (Object.keys(filtered).length > 0) { focusFirstInvalidField(filtered, connectFormRef.current); return; }
+        await save('/admin/access',{user_id:access.user_id,[access.role+'_id']:access.target});
       }}>
         <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Select User Account">
-            <select required className={input} value={access.user_id} onChange={e=>setAccess({...access,user_id:e.target.value})}>
+          <Field label="Select User Account *" error={connectErrors.user_id}>
+            <select name="user_id" required className={inputErrorBorder(connectErrors.user_id, input)} value={access.user_id} onChange={e=>{setAccess({...access,user_id:e.target.value});setConnectErrors(p=>({...p,user_id:validateSelect(e.target.value,'User account')}));}}>
               <option value="">Select account</option>
               {masters.users.map(u=><option key={u.id} value={u.id}>{u.name} · {u.email}</option>)}
             </select>
@@ -592,14 +734,14 @@ export default function LabDashboard({ tab='overview' }) {
               <option value="collector">Collector</option>
             </select>
           </Field>
-          <Field label="Assigned to">
-            <select required className={input} value={access.target} onChange={e=>setAccess({...access,target:e.target.value})}>
+          <Field label="Assigned to *" error={connectErrors.target}>
+            <select name="target" required className={inputErrorBorder(connectErrors.target, input)} value={access.target} onChange={e=>{setAccess({...access,target:e.target.value});setConnectErrors(p=>({...p,target:validateSelect(e.target.value,'Facility')}));}}>
               <option value="">Select facility</option>
               {masters[access.role==='collector'?'collectors':'laboratories'].filter(x=>x.is_active).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}
             </select>
           </Field>
         </div>
-        <button className={button} disabled={busy}>Save Access</button>
+        <button className={button} disabled={busy}>{busy ? 'Saving…' : 'Save Access'}</button>
       </form>
     )}
    </div>

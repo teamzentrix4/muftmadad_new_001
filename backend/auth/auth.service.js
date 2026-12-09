@@ -1,6 +1,13 @@
 const pool = require("../config/db");
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
+const {
+    validatePersonName,
+    validateMobileNumber,
+    validateEmailAddress,
+    validateStrongPassword,
+    makeError,
+} = require("../utils/validation");
 
 const getUserStaffDetails = async (userId) => {
     try {
@@ -44,56 +51,26 @@ const getUserStaffDetails = async (userId) => {
 
 exports.signupService = async ({ name, email, phone, password, role, account_type, staff_role, post, department, laboratory_id, collector_id }) => {
     try {
-        // 1️⃣ Validate required fields (name, phone, password are compulsory; email is optional)
-        if (!name || !phone || !password) {
-            const error = new Error("Name, mobile number, and password are required");
-            error.statusCode = 400;
-            throw error;
+        // 1️⃣ Validate required fields & formats (email is optional)
+        if (!name || !String(name).trim()) {
+            throw makeError("Name is required.", "name", 400);
         }
+        const nameClean = validatePersonName(String(name), { required: true, label: "Name", field: "name" });
 
-        // Validate name (alphabets and spaces only, at least 2 chars)
-        const nameClean = (name || '').trim();
-        const nameRegex = /^[a-zA-Z\s]{2,60}$/;
-        if (!nameRegex.test(nameClean)) {
-            const error = new Error("Name must contain only alphabets (at least 2 characters)");
-            error.statusCode = 400;
-            error.field = "name";
-            throw error;
+        if (!phone || !String(phone).trim()) {
+            throw makeError("Mobile number is required.", "phone", 400);
         }
+        const cleanPhone = validateMobileNumber(String(phone), { required: true, allowInternational: false, field: "phone" });
 
-        // Validate phone (10 digits starting with 6, 7, 8, or 9)
-        const rawDigits = phone.replace(/\D/g, '');
-        const cleanPhone = (rawDigits.length === 12 && rawDigits.startsWith('91'))
-            ? rawDigits.slice(2)
-            : (rawDigits.length > 10 ? rawDigits.slice(-10) : rawDigits);
-
-        if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
-            const error = new Error("Invalid mobile number. Mobile number must be 10 digits and start with 6, 7, 8, or 9");
-            error.statusCode = 400;
-            error.field = "phone";
-            throw error;
+        if (!password) {
+            throw makeError("Password is required.", "password", 400);
         }
-
-        // Validate password strength (8+ chars, uppercase, lowercase, number)
-        const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/;
-        if (!passwordRegex.test(password)) {
-            const error = new Error("Password must be at least 8 characters with uppercase, lowercase, and number");
-            error.statusCode = 400;
-            error.field = "password";
-            throw error;
-        }
+        validateStrongPassword(password, { field: "password" });
 
         // Email is OPTIONAL: validate and check uniqueness only if provided
         let cleanEmail = null;
         if (email && typeof email === 'string' && email.trim()) {
-            const emailTrimmed = email.trim().toLowerCase();
-            const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-            if (!emailRegex.test(emailTrimmed)) {
-                const error = new Error("Invalid email format. Please enter a valid email address");
-                error.statusCode = 400;
-                error.field = "email";
-                throw error;
-            }
+            const emailTrimmed = validateEmailAddress(email, { required: false, field: "email" });
 
             const emailCheck = await pool.query(
                 "SELECT id FROM users WHERE email = $1",
@@ -259,10 +236,11 @@ exports.loginService = async ({ email, identifier, password, rememberMe = false 
     try {
         const inputId = String(identifier || email || '').trim();
         // 1️⃣ Validate input
-        if (!inputId || !password) {
-            const error = new Error("Email or mobile number and password are required");
-            error.statusCode = 400;
-            throw error;
+        if (!inputId) {
+            throw makeError("Email or mobile number is required.", "identifier", 400);
+        }
+        if (!password) {
+            throw makeError("Password is required.", "password", 400);
         }
 
         const cleanEmail = inputId.toLowerCase();

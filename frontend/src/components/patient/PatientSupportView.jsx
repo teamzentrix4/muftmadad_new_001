@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   PhoneCall,
   CalendarCheck,
@@ -11,6 +11,8 @@ import {
   MessageSquareHeart,
 } from 'lucide-react';
 import { cardClass, inputClass, primaryBtn } from './patientPortalUtils';
+import FieldError from '@/components/ui/FieldError';
+import { validateMessage, focusFirstInvalidField, inputErrorBorder } from '@/lib/form-validation';
 
 const FAQS = [
   {
@@ -42,13 +44,18 @@ export default function PatientSupportView({ patientName, patientPhone, notify }
     bookingRef: '',
     message: '',
   });
+  const [errors, setErrors] = useState({});
+  const formRef = useRef(null);
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!ticket.message.trim()) {
-      notify('Please describe your query before submitting.', 'error');
+    const msgErr = validateMessage(ticket.message, { required: true, minLength: 5, label: 'Query message' });
+    if (msgErr) {
+      setErrors({ message: msgErr });
+      focusFirstInvalidField({ message: msgErr }, formRef.current);
       return;
     }
+    setErrors({});
     setTicket({ category: 'Booking Assistance', bookingRef: '', message: '' });
     notify('Support request submitted! Our patient care desk will reach out shortly.');
   };
@@ -103,7 +110,7 @@ export default function PatientSupportView({ patientName, patientPhone, notify }
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Contact Support Form */}
-        <form onSubmit={handleSubmit} className={cardClass + ' space-y-4'}>
+        <form ref={formRef} onSubmit={handleSubmit} noValidate className={cardClass + ' space-y-4'}>
           <div className="flex items-center gap-2">
             <MessageSquareHeart className="w-5 h-5 text-blue-600" />
             <h3 className="text-lg font-bold text-slate-900">Contact Support</h3>
@@ -138,13 +145,20 @@ export default function PatientSupportView({ patientName, patientPhone, notify }
             <div className="space-y-1">
               <label className="text-xs font-bold uppercase text-slate-500">How can we help? *</label>
               <textarea
+                name="message"
                 rows={4}
                 required
-                className={inputClass}
+                className={inputErrorBorder(errors.message, inputClass)}
                 placeholder="Describe your booking, payment, or report issue..."
                 value={ticket.message}
-                onChange={(e) => setTicket({ ...ticket, message: e.target.value })}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setTicket({ ...ticket, message: val });
+                  if (errors.message) setErrors({ ...errors, message: validateMessage(val, { required: true, minLength: 5, label: 'Query message' }) });
+                }}
+                onBlur={() => setErrors({ ...errors, message: validateMessage(ticket.message, { required: true, minLength: 5, label: 'Query message' }) })}
               />
+              <FieldError error={errors.message} />
             </div>
           </div>
 

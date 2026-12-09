@@ -33,12 +33,24 @@ import {
   secondaryBtn,
   BLOOD_GROUPS,
   RELATIONSHIPS,
-  isValidPhone,
-  isValidEmail,
-  isValidPin,
   formatDateTime,
   downloadBookingReceipt,
 } from './patientPortalUtils';
+import FieldError from '@/components/ui/FieldError';
+import {
+  validateName,
+  validateMobile,
+  validateEmail,
+  validateDob,
+  validateAddress,
+  validatePincode,
+  validateSelect,
+  validateCheckbox,
+  validateFile,
+  sanitizePhoneInput,
+  focusFirstInvalidField,
+  inputErrorBorder,
+} from '@/lib/form-validation';
 
 const STEPS = [
   { num: 1, title: 'Select Tests' },
@@ -72,6 +84,18 @@ export default function PatientBookingWizard({
   notify,
   initialSelectedIds = [],
 }) {
+  const DRAFT_KEY = 'muftmadad_booking_draft_v1';
+
+  const readDraft = () => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = sessionStorage.getItem(DRAFT_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  };
+
   const [step, setStep] = useState(1);
 
   // Step 1: Dynamic Sample Type & Searchable Multi-Select State
@@ -115,12 +139,22 @@ export default function PatientBookingWizard({
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const dropdownRef = useRef(null);
 
-  const [selectedIds, setSelectedIds] = useState(initialSelectedIds);
+  const [selectedIds, setSelectedIds] = useState(() => {
+    if (initialSelectedIds.length > 0) return initialSelectedIds;
+    const d = readDraft();
+    return Array.isArray(d?.selectedIds) ? d.selectedIds : [];
+  });
   const [selectedTestsMap, setSelectedTestsMap] = useState(() => {
     const map = {};
     initialTests.forEach((t) => {
       map[String(t.id)] = t;
     });
+    if (initialSelectedIds.length === 0) {
+      const d = readDraft();
+      if (d?.selectedTestsMap && typeof d.selectedTestsMap === 'object') {
+        Object.assign(map, d.selectedTestsMap);
+      }
+    }
     return map;
   });
 
@@ -143,10 +177,15 @@ export default function PatientBookingWizard({
   });
 
   // Step 3: Sample Collection Details
-  const [collectionMode, setCollectionMode] = useState('home'); // 'home' | 'lab'
-  const [areaId, setAreaId] = useState(
-    catalog?.areas?.[0]?.id ? String(catalog.areas[0].id) : ''
-  );
+  const [collectionMode, setCollectionMode] = useState(() => {
+    const d = readDraft();
+    return d?.collectionMode === 'lab' ? 'lab' : 'home';
+  }); // 'home' | 'lab'
+  const [areaId, setAreaId] = useState(() => {
+    const d = readDraft();
+    if (d?.areaId) return String(d.areaId);
+    return catalog?.areas?.[0]?.id ? String(catalog.areas[0].id) : '';
+  });
   const [homeAddr, setHomeAddr] = useState({
     houseNo: profile?.houseNo || '',
     street: profile?.street || '',
@@ -192,6 +231,7 @@ export default function PatientBookingWizard({
   const [confirmedBooking, setConfirmedBooking] = useState(null);
   const [errors, setErrors] = useState({});
   const requestKeyRef = useRef(null);
+  const wizardBodyRef = useRef(null);
 
   const areas = useMemo(() => catalog?.areas || [], [catalog?.areas]);
 
@@ -323,7 +363,27 @@ export default function PatientBookingWizard({
   const hasLabOnlyTest = selectedTests.some((t) => t.home_collection === false);
   const selectedArea = areas.find((a) => String(a.id) === String(areaId));
   const testsSubtotal = selectedTests.reduce((sum, t) => sum + Number(t.price || 0), 0);
-  const finalTotal = testsSubtotal + Number(selectedArea?.collection_fee || 0);
+  const collectionCharge =
+    collectionMode === 'home' ? Number(selectedArea?.collection_fee || 0) : 0;
+  const finalTotal = testsSubtotal + collectionCharge;
+
+  // Persist collectionMode, areaId, and selected tests across page refreshes
+  useEffect(() => {
+    if (typeof window === 'undefined' || confirmedBooking) return;
+    try {
+      sessionStorage.setItem(
+        DRAFT_KEY,
+        JSON.stringify({
+          collectionMode,
+          areaId,
+          selectedIds,
+          selectedTestsMap,
+        })
+      );
+    } catch {
+      // ignore sessionStorage errors
+    }
+  }, [collectionMode, areaId, selectedIds, selectedTestsMap, confirmedBooking]);
 
   const labOptions = useMemo(() => {
     if (hospitals && hospitals.length > 0) {
@@ -371,11 +431,63 @@ export default function PatientBookingWizard({
     setSelectedIds([]);
     setSelectedTestsMap({});
     setErrors((prev) => ({ ...prev, tests: '' }));
+    try {
+      sessionStorage.removeItem(DRAFT_KEY);
+    } catch {}
   };
 
   const isSlotPast = (hhmm) => {
     const candidate = new Date(`${collectionDate}T${hhmm}:00`);
     return candidate <= new Date(Date.now() + 30 * 60000);
+  };
+
+  const validateStepField = (field, overrides = {}) => {
+    const sInfo = overrides.selfInfo || selfInfo;
+    const oInfo = overrides.otherInfo || otherInfo;
+    const addr = overrides.homeAddr || homeAddr;
+    switch (field) {
+      case 'selfName':
+        return validateName(sInfo.fullName, { required: true, label: 'Full Name' });
+      case 'selfMobile':
+        return validateMobile(sInfo.mobile, { required: true, label: 'Mobile number' });
+      case 'selfEmail':
+        return validateEmail(sInfo.email, { required: false, label: 'Email address' });
+      case 'selfDob':
+        return validateDob(sInfo.dob, { required: false, allowFuture: false, label: 'Date of Birth' });
+      case 'otherName':
+        return validateName(oInfo.fullName, { required: true, label: 'Patient full name' });
+      case 'otherRelationship':
+        return validateSelect(oInfo.relationship, 'Relationship');
+      case 'otherDob':
+        return validateDob(oInfo.dob, { required: false, allowFuture: false, label: 'Date of Birth' });
+      case 'otherMobile':
+        return validateMobile(oInfo.mobile, { required: true, label: 'Patient mobile number' });
+      case 'areaId':
+        return validateSelect(areaId, 'Service area');
+      case 'houseNo':
+        return validateAddress(addr.houseNo, { required: true, minLength: 1, label: 'House / Flat Number' });
+      case 'street':
+        return validateAddress(addr.street, { required: true, minLength: 2, label: 'Street / Locality' });
+      case 'city':
+        return validateAddress(addr.city, { required: true, minLength: 2, label: 'City' });
+      case 'pincode':
+        return validatePincode(addr.pincode, { required: true, label: 'PIN code' });
+      case 'date': {
+        const dVal = overrides.collectionDate !== undefined ? overrides.collectionDate : collectionDate;
+        if (!dVal) return 'Appointment date is required.';
+        const minDate = new Date().toISOString().slice(0, 10);
+        if (dVal < minDate) return 'Please choose today or a future date.';
+        if (dVal > maxDateISO) return 'Please choose a date within 90 days.';
+        return '';
+      }
+      case 'terms':
+        return validateCheckbox(
+          overrides.termsAccepted !== undefined ? overrides.termsAccepted : termsAccepted,
+          'You must accept the Terms & Conditions to confirm your booking.'
+        );
+      default:
+        return '';
+    }
   };
 
   const validateStep = (s) => {
@@ -386,42 +498,32 @@ export default function PatientBookingWizard({
       }
     } else if (s === 2) {
       if (bookingForOther) {
-        if (!otherInfo.fullName.trim() || otherInfo.fullName.trim().length < 2) {
-          e.otherName = 'Enter the patient full name (at least 2 characters).';
-        }
-        if (!isValidPhone(otherInfo.mobile)) {
-          e.otherMobile = 'Enter a valid 10-digit Indian mobile number.';
-        }
+        const n = validateStepField('otherName'); if (n) e.otherName = n;
+        const r = validateStepField('otherRelationship'); if (r) e.otherRelationship = r;
+        const d = validateStepField('otherDob'); if (d) e.otherDob = d;
+        const m = validateStepField('otherMobile'); if (m) e.otherMobile = m;
       } else {
-        if (!selfInfo.fullName.trim() || selfInfo.fullName.trim().length < 2) {
-          e.selfName = 'Enter your full name.';
-        }
-        if (!isValidPhone(selfInfo.mobile)) {
-          e.selfMobile = 'Enter a valid 10-digit Indian mobile number.';
-        }
-        if (!isValidEmail(selfInfo.email)) {
-          e.selfEmail = 'Enter a valid email address.';
-        }
+        const n = validateStepField('selfName'); if (n) e.selfName = n;
+        const m = validateStepField('selfMobile'); if (m) e.selfMobile = m;
+        const em = validateStepField('selfEmail'); if (em) e.selfEmail = em;
+        const d = validateStepField('selfDob'); if (d) e.selfDob = d;
       }
     } else if (s === 3) {
-      if (!areaId) {
-        e.areaId = 'Please select a service area.';
-      }
+      const aErr = validateStepField('areaId'); if (aErr) e.areaId = aErr;
       if (collectionMode === 'home') {
         if (hasLabOnlyTest) {
           e.mode = 'One or more selected tests are Lab Visit Only. Switch to Visit Diagnostic Lab or remove Lab-Visit-Only tests.';
         }
-        if (!homeAddr.houseNo.trim()) e.houseNo = 'Enter House / Flat Number.';
-        if (!homeAddr.street.trim()) e.street = 'Enter Street / Locality.';
-        if (!homeAddr.city.trim()) e.city = 'Enter City.';
-        if (!isValidPin(homeAddr.pincode)) e.pincode = 'Enter a valid 6-digit PIN code.';
+        const h = validateStepField('houseNo'); if (h) e.houseNo = h;
+        const st = validateStepField('street'); if (st) e.street = st;
+        const c = validateStepField('city'); if (c) e.city = c;
+        const p = validateStepField('pincode'); if (p) e.pincode = p;
       } else {
         if (!chosenLab) e.lab = 'Please select a diagnostic lab.';
       }
     } else if (s === 4) {
-      if (!collectionDate) {
-        e.date = 'Choose an appointment date.';
-      } else {
+      const dErr = validateStepField('date'); if (dErr) e.date = dErr;
+      if (collectionDate) {
         const dt = new Date(`${collectionDate}T${collectionSlot}:00`);
         if (!Number.isFinite(dt.getTime()) || dt <= new Date()) {
           e.slot = 'Please choose a future date and time slot.';
@@ -430,6 +532,7 @@ export default function PatientBookingWizard({
     }
     setErrors(e);
     if (Object.keys(e).length > 0) {
+      focusFirstInvalidField(e, wizardBodyRef.current);
       notify(Object.values(e)[0], 'error');
       return false;
     }
@@ -457,13 +560,16 @@ export default function PatientBookingWizard({
   };
 
   const handleConfirmBooking = async () => {
-    if (!termsAccepted) {
-      notify('Please accept the Terms & Conditions to confirm your booking.', 'error');
+    const termsErr = validateStepField('terms');
+    if (termsErr) {
+      setErrors((prev) => ({ ...prev, terms: termsErr }));
+      focusFirstInvalidField({ terms: termsErr }, wizardBodyRef.current);
+      notify(termsErr, 'error');
       return;
     }
-    if (hasLabOnlyTest) {
+    if (collectionMode === 'home' && hasLabOnlyTest) {
       setSubmitError(
-        'Selected test(s) marked "Lab Visit Only" are not enabled for doorstep home-collection API booking. Please deselect Lab-Visit-Only tests or contact the helpline to schedule directly at the lab.'
+        'Selected test(s) marked "Lab Visit Only" are not available for home sample collection. Please switch to "Option B: Visit Diagnostic Lab" in Step 3 or remove Lab-Visit-Only tests.'
       );
       return;
     }
@@ -487,6 +593,7 @@ export default function PatientBookingWizard({
           phone: patientPhone,
           address: fullAddress.slice(0, 990),
           area_id: areaId,
+          collection_mode: collectionMode,
           collection_at: collectionAtISO,
           test_ids: selectedIds,
           request_key: requestKeyRef.current,
@@ -495,6 +602,9 @@ export default function PatientBookingWizard({
 
       const enrichedBooking = {
         ...created,
+        collection_mode: created.collection_mode || collectionMode,
+        collection_fee:
+          created.collection_fee !== undefined ? Number(created.collection_fee) : collectionCharge,
         items: selectedTests.map((t) => ({
           test_id: t.id,
           name: t.name,
@@ -505,6 +615,9 @@ export default function PatientBookingWizard({
         laboratory_name: collectionMode === 'lab' ? chosenLab?.name : 'Assigned Partner Lab',
       };
 
+      try {
+        sessionStorage.removeItem(DRAFT_KEY);
+      } catch {}
       setConfirmedBooking(enrichedBooking);
       notify('Diagnostic test booking confirmed!');
       if (onBookingCreated) await onBookingCreated(enrichedBooking);
@@ -559,7 +672,7 @@ export default function PatientBookingWizard({
         </div>
 
         <div className="rounded-xl border border-slate-200 p-4 space-y-2">
-          <p className="text-xs font-bold uppercase text-slate-500">Test Details</p>
+          <p className="text-xs font-bold uppercase text-slate-500">Test &amp; Fee Breakdown</p>
           <div className="divide-y divide-slate-100">
             {(confirmedBooking.items || []).map((item, idx) => (
               <div key={idx} className="flex justify-between py-2 text-sm">
@@ -569,6 +682,20 @@ export default function PatientBookingWizard({
                 <span className="font-bold text-slate-900">{rupees(item.price)}</span>
               </div>
             ))}
+            <div className="flex justify-between py-2 text-sm text-slate-600">
+              <span>
+                {confirmedBooking.collection_mode === 'lab'
+                  ? 'Lab Visit – No Home Collection Charges'
+                  : 'Home Sample Collection Fee'}
+              </span>
+              <span className="font-bold text-emerald-700">
+                {rupees(confirmedBooking.collection_fee || 0)}
+              </span>
+            </div>
+            <div className="flex justify-between pt-2 text-base font-extrabold text-blue-700">
+              <span>Final Total</span>
+              <span>{rupees(confirmedBooking.total)}</span>
+            </div>
           </div>
         </div>
 
@@ -664,7 +791,7 @@ export default function PatientBookingWizard({
 
       {/* Main Content + Sticky Order Summary on Step 1-5 */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-        <div className={`${cardClass} lg:col-span-2 space-y-5`}>
+        <div ref={wizardBodyRef} className={`${cardClass} lg:col-span-2 space-y-5`}>
           {/* STEP 1: SELECT TESTS & HEALTH PACKAGES */}
           {step === 1 && (
             <div className="space-y-5">
@@ -1162,41 +1289,69 @@ export default function PatientBookingWizard({
                   <div className="space-y-1">
                     <label className="text-xs font-bold uppercase text-slate-500">Full Name *</label>
                     <input
-                      className={inputClass}
+                      name="selfName"
+                      className={inputErrorBorder(errors.selfName, inputClass)}
                       value={selfInfo.fullName}
-                      onChange={(e) => setSelfInfo({ ...selfInfo, fullName: e.target.value })}
+                      onChange={(e) => {
+                        const next = { ...selfInfo, fullName: e.target.value };
+                        setSelfInfo(next);
+                        if (errors.selfName) setErrors((p) => ({ ...p, selfName: validateStepField('selfName', { selfInfo: next }) }));
+                      }}
+                      onBlur={() => setErrors((p) => ({ ...p, selfName: validateStepField('selfName') }))}
                     />
-                    {errors.selfName && <p className="text-xs text-rose-600">{errors.selfName}</p>}
+                    <FieldError error={errors.selfName} />
                   </div>
                   <div className="space-y-1">
                     <label className="text-xs font-bold uppercase text-slate-500">Mobile Number *</label>
                     <input
+                      name="selfMobile"
                       type="tel"
-                      className={inputClass}
+                      inputMode="numeric"
+                      maxLength={10}
+                      className={inputErrorBorder(errors.selfMobile, inputClass)}
                       placeholder="10-digit mobile number"
                       value={selfInfo.mobile}
-                      onChange={(e) => setSelfInfo({ ...selfInfo, mobile: e.target.value })}
+                      onChange={(e) => {
+                        const next = { ...selfInfo, mobile: sanitizePhoneInput(e.target.value, { allowInternational: false }) };
+                        setSelfInfo(next);
+                        if (errors.selfMobile) setErrors((p) => ({ ...p, selfMobile: validateStepField('selfMobile', { selfInfo: next }) }));
+                      }}
+                      onBlur={() => setErrors((p) => ({ ...p, selfMobile: validateStepField('selfMobile') }))}
                     />
-                    {errors.selfMobile && <p className="text-xs text-rose-600">{errors.selfMobile}</p>}
+                    <FieldError error={errors.selfMobile} />
                   </div>
                   <div className="space-y-1">
                     <label className="text-xs font-bold uppercase text-slate-500">Email Address</label>
                     <input
+                      name="selfEmail"
                       type="email"
-                      className={inputClass}
+                      className={inputErrorBorder(errors.selfEmail, inputClass)}
                       value={selfInfo.email}
-                      onChange={(e) => setSelfInfo({ ...selfInfo, email: e.target.value })}
+                      onChange={(e) => {
+                        const next = { ...selfInfo, email: e.target.value };
+                        setSelfInfo(next);
+                        if (errors.selfEmail) setErrors((p) => ({ ...p, selfEmail: validateStepField('selfEmail', { selfInfo: next }) }));
+                      }}
+                      onBlur={() => setErrors((p) => ({ ...p, selfEmail: validateStepField('selfEmail') }))}
                     />
-                    {errors.selfEmail && <p className="text-xs text-rose-600">{errors.selfEmail}</p>}
+                    <FieldError error={errors.selfEmail} />
                   </div>
                   <div className="space-y-1">
                     <label className="text-xs font-bold uppercase text-slate-500">Date of Birth</label>
                     <input
+                      name="selfDob"
                       type="date"
-                      className={inputClass}
+                      max={new Date().toISOString().split('T')[0]}
+                      className={inputErrorBorder(errors.selfDob, inputClass)}
                       value={selfInfo.dob}
-                      onChange={(e) => setSelfInfo({ ...selfInfo, dob: e.target.value })}
+                      onChange={(e) => {
+                        const next = { ...selfInfo, dob: e.target.value };
+                        setSelfInfo(next);
+                        if (errors.selfDob) setErrors((p) => ({ ...p, selfDob: validateStepField('selfDob', { selfInfo: next }) }));
+                      }}
+                      onBlur={() => setErrors((p) => ({ ...p, selfDob: validateStepField('selfDob') }))}
                     />
+                    <FieldError error={errors.selfDob} />
                   </div>
                   <div className="space-y-1">
                     <label className="text-xs font-bold uppercase text-slate-500">Gender</label>
@@ -1236,18 +1391,29 @@ export default function PatientBookingWizard({
                     <div className="space-y-1">
                       <label className="text-xs font-bold uppercase text-slate-500">Patient Full Name *</label>
                       <input
-                        className={inputClass}
+                        name="otherName"
+                        className={inputErrorBorder(errors.otherName, inputClass)}
                         value={otherInfo.fullName}
-                        onChange={(e) => setOtherInfo({ ...otherInfo, fullName: e.target.value })}
+                        onChange={(e) => {
+                          const next = { ...otherInfo, fullName: e.target.value };
+                          setOtherInfo(next);
+                          if (errors.otherName) setErrors((p) => ({ ...p, otherName: validateStepField('otherName', { otherInfo: next }) }));
+                        }}
+                        onBlur={() => setErrors((p) => ({ ...p, otherName: validateStepField('otherName') }))}
                       />
-                      {errors.otherName && <p className="text-xs text-rose-600">{errors.otherName}</p>}
+                      <FieldError error={errors.otherName} />
                     </div>
                     <div className="space-y-1">
                       <label className="text-xs font-bold uppercase text-slate-500">Relationship *</label>
                       <select
-                        className={inputClass}
+                        name="otherRelationship"
+                        className={inputErrorBorder(errors.otherRelationship, inputClass)}
                         value={otherInfo.relationship}
-                        onChange={(e) => setOtherInfo({ ...otherInfo, relationship: e.target.value })}
+                        onChange={(e) => {
+                          const next = { ...otherInfo, relationship: e.target.value };
+                          setOtherInfo(next);
+                          setErrors((p) => ({ ...p, otherRelationship: validateStepField('otherRelationship', { otherInfo: next }) }));
+                        }}
                       >
                         {RELATIONSHIPS.filter((r) => r !== 'Self').map((r) => (
                           <option key={r} value={r}>
@@ -1255,15 +1421,24 @@ export default function PatientBookingWizard({
                           </option>
                         ))}
                       </select>
+                      <FieldError error={errors.otherRelationship} />
                     </div>
                     <div className="space-y-1">
                       <label className="text-xs font-bold uppercase text-slate-500">Date of Birth / Age</label>
                       <input
+                        name="otherDob"
                         type="date"
-                        className={inputClass}
+                        max={new Date().toISOString().split('T')[0]}
+                        className={inputErrorBorder(errors.otherDob, inputClass)}
                         value={otherInfo.dob}
-                        onChange={(e) => setOtherInfo({ ...otherInfo, dob: e.target.value })}
+                        onChange={(e) => {
+                          const next = { ...otherInfo, dob: e.target.value };
+                          setOtherInfo(next);
+                          if (errors.otherDob) setErrors((p) => ({ ...p, otherDob: validateStepField('otherDob', { otherInfo: next }) }));
+                        }}
+                        onBlur={() => setErrors((p) => ({ ...p, otherDob: validateStepField('otherDob') }))}
                       />
+                      <FieldError error={errors.otherDob} />
                     </div>
                     <div className="space-y-1">
                       <label className="text-xs font-bold uppercase text-slate-500">Gender</label>
@@ -1280,13 +1455,21 @@ export default function PatientBookingWizard({
                     <div className="sm:col-span-2 space-y-1">
                       <label className="text-xs font-bold uppercase text-slate-500">Patient Mobile Number *</label>
                       <input
+                        name="otherMobile"
                         type="tel"
-                        className={inputClass}
+                        inputMode="numeric"
+                        maxLength={10}
+                        className={inputErrorBorder(errors.otherMobile, inputClass)}
                         placeholder="10-digit mobile number"
                         value={otherInfo.mobile}
-                        onChange={(e) => setOtherInfo({ ...otherInfo, mobile: e.target.value })}
+                        onChange={(e) => {
+                          const next = { ...otherInfo, mobile: sanitizePhoneInput(e.target.value, { allowInternational: false }) };
+                          setOtherInfo(next);
+                          if (errors.otherMobile) setErrors((p) => ({ ...p, otherMobile: validateStepField('otherMobile', { otherInfo: next }) }));
+                        }}
+                        onBlur={() => setErrors((p) => ({ ...p, otherMobile: validateStepField('otherMobile') }))}
                       />
-                      {errors.otherMobile && <p className="text-xs text-rose-600">{errors.otherMobile}</p>}
+                      <FieldError error={errors.otherMobile} />
                     </div>
                   </div>
                 </div>
@@ -1302,7 +1485,10 @@ export default function PatientBookingWizard({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <button
                   type="button"
-                  onClick={() => setCollectionMode('home')}
+                  onClick={() => {
+                    requestKeyRef.current = null;
+                    setCollectionMode('home');
+                  }}
                   className={`rounded-2xl border p-4 text-left transition-all cursor-pointer ${
                     collectionMode === 'home'
                       ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-300'
@@ -1318,11 +1504,17 @@ export default function PatientBookingWizard({
                   <p className="mt-2 text-xs text-slate-500">
                     Trained phlebotomist visits your doorstep at your chosen slot.
                   </p>
+                  <p className="mt-2 inline-block rounded-full bg-blue-100 px-2.5 py-0.5 text-[11px] font-bold text-blue-800">
+                    Home Sample Collection Fee: {rupees(selectedArea?.collection_fee || 0)}
+                  </p>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => setCollectionMode('lab')}
+                  onClick={() => {
+                    requestKeyRef.current = null;
+                    setCollectionMode('lab');
+                  }}
                   className={`rounded-2xl border p-4 text-left transition-all cursor-pointer ${
                     collectionMode === 'lab'
                       ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-300'
@@ -1336,16 +1528,20 @@ export default function PatientBookingWizard({
                     Option B: Visit Diagnostic Lab
                   </div>
                   <p className="mt-2 text-xs text-slate-500">
-                    Select a city and walk into a partner diagnostic centre.
+                    Visit the selected laboratory personally to provide your sample.
+                  </p>
+                  <p className="mt-2 inline-block rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                    Lab Visit – No Home Collection Charges (₹0)
                   </p>
                 </button>
               </div>
 
-              {hasLabOnlyTest && (
+              {hasLabOnlyTest && collectionMode === 'home' && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <span>
-                    You selected at least one <strong>Lab Visit Only</strong> test. Home collection cannot be booked for these tests; please remove them or contact the helpline to book directly at the diagnostic lab.
+                    You selected at least one <strong>Lab Visit Only</strong> test. Please switch to{' '}
+                    <strong>Option B: Visit Diagnostic Lab</strong> above (₹0 collection fee) or remove Lab-Visit-Only tests.
                   </span>
                 </div>
               )}
@@ -1355,11 +1551,13 @@ export default function PatientBookingWizard({
                   Service Area / City Zone *
                 </label>
                 <select
-                  className={inputClass}
+                  name="areaId"
+                  className={inputErrorBorder(errors.areaId, inputClass)}
                   value={areaId}
                   onChange={(e) => {
                     requestKeyRef.current = null;
                     setAreaId(e.target.value);
+                    setErrors((p) => ({ ...p, areaId: validateSelect(e.target.value, 'Service area') }));
                   }}
                 >
                   <option value="">Select service area</option>
@@ -1369,7 +1567,7 @@ export default function PatientBookingWizard({
                     </option>
                   ))}
                 </select>
-                {errors.areaId && <p className="text-xs text-rose-600">{errors.areaId}</p>}
+                <FieldError error={errors.areaId} />
               </div>
 
               {collectionMode === 'home' ? (
@@ -1377,22 +1575,34 @@ export default function PatientBookingWizard({
                   <div className="space-y-1">
                     <label className="text-xs font-bold uppercase text-slate-500">House / Flat No. *</label>
                     <input
-                      className={inputClass}
+                      name="houseNo"
+                      className={inputErrorBorder(errors.houseNo, inputClass)}
                       placeholder="e.g. B-42, Flat 301"
                       value={homeAddr.houseNo}
-                      onChange={(e) => setHomeAddr({ ...homeAddr, houseNo: e.target.value })}
+                      onChange={(e) => {
+                        const next = { ...homeAddr, houseNo: e.target.value };
+                        setHomeAddr(next);
+                        if (errors.houseNo) setErrors((p) => ({ ...p, houseNo: validateStepField('houseNo', { homeAddr: next }) }));
+                      }}
+                      onBlur={() => setErrors((p) => ({ ...p, houseNo: validateStepField('houseNo') }))}
                     />
-                    {errors.houseNo && <p className="text-xs text-rose-600">{errors.houseNo}</p>}
+                    <FieldError error={errors.houseNo} />
                   </div>
                   <div className="space-y-1">
                     <label className="text-xs font-bold uppercase text-slate-500">Street / Locality *</label>
                     <input
-                      className={inputClass}
+                      name="street"
+                      className={inputErrorBorder(errors.street, inputClass)}
                       placeholder="e.g. Vaishali Nagar"
                       value={homeAddr.street}
-                      onChange={(e) => setHomeAddr({ ...homeAddr, street: e.target.value })}
+                      onChange={(e) => {
+                        const next = { ...homeAddr, street: e.target.value };
+                        setHomeAddr(next);
+                        if (errors.street) setErrors((p) => ({ ...p, street: validateStepField('street', { homeAddr: next }) }));
+                      }}
+                      onBlur={() => setErrors((p) => ({ ...p, street: validateStepField('street') }))}
                     />
-                    {errors.street && <p className="text-xs text-rose-600">{errors.street}</p>}
+                    <FieldError error={errors.street} />
                   </div>
                   <div className="space-y-1">
                     <label className="text-xs font-bold uppercase text-slate-500">Landmark</label>
@@ -1406,11 +1616,17 @@ export default function PatientBookingWizard({
                   <div className="space-y-1">
                     <label className="text-xs font-bold uppercase text-slate-500">City *</label>
                     <input
-                      className={inputClass}
+                      name="city"
+                      className={inputErrorBorder(errors.city, inputClass)}
                       value={homeAddr.city}
-                      onChange={(e) => setHomeAddr({ ...homeAddr, city: e.target.value })}
+                      onChange={(e) => {
+                        const next = { ...homeAddr, city: e.target.value };
+                        setHomeAddr(next);
+                        if (errors.city) setErrors((p) => ({ ...p, city: validateStepField('city', { homeAddr: next }) }));
+                      }}
+                      onBlur={() => setErrors((p) => ({ ...p, city: validateStepField('city') }))}
                     />
-                    {errors.city && <p className="text-xs text-rose-600">{errors.city}</p>}
+                    <FieldError error={errors.city} />
                   </div>
                   <div className="space-y-1">
                     <label className="text-xs font-bold uppercase text-slate-500">State</label>
@@ -1423,15 +1639,20 @@ export default function PatientBookingWizard({
                   <div className="space-y-1">
                     <label className="text-xs font-bold uppercase text-slate-500">PIN Code *</label>
                     <input
+                      name="pincode"
+                      inputMode="numeric"
                       maxLength={6}
-                      className={inputClass}
+                      className={inputErrorBorder(errors.pincode, inputClass)}
                       placeholder="6-digit PIN"
                       value={homeAddr.pincode}
-                      onChange={(e) =>
-                        setHomeAddr({ ...homeAddr, pincode: e.target.value.replace(/\D/g, '').slice(0, 6) })
-                      }
+                      onChange={(e) => {
+                        const next = { ...homeAddr, pincode: e.target.value.replace(/\D/g, '').slice(0, 6) };
+                        setHomeAddr(next);
+                        if (errors.pincode) setErrors((p) => ({ ...p, pincode: validateStepField('pincode', { homeAddr: next }) }));
+                      }}
+                      onBlur={() => setErrors((p) => ({ ...p, pincode: validateStepField('pincode') }))}
                     />
-                    {errors.pincode && <p className="text-xs text-rose-600">{errors.pincode}</p>}
+                    <FieldError error={errors.pincode} />
                   </div>
                   <div className="space-y-1">
                     <label className="text-xs font-bold uppercase text-slate-500">Address Type</label>
@@ -1523,17 +1744,20 @@ export default function PatientBookingWizard({
                     <Calendar className="w-3.5 h-3.5 text-blue-600" /> Select Collection Date *
                   </label>
                   <input
+                    name="date"
                     type="date"
                     min={new Date().toISOString().slice(0, 10)}
                     max={maxDateISO}
-                    className={inputClass}
+                    className={inputErrorBorder(errors.date, inputClass)}
                     value={collectionDate}
                     onChange={(e) => {
                       requestKeyRef.current = null;
                       setCollectionDate(e.target.value);
+                      setErrors((p) => ({ ...p, date: validateStepField('date', { collectionDate: e.target.value }) }));
                     }}
+                    onBlur={() => setErrors((p) => ({ ...p, date: validateStepField('date') }))}
                   />
-                  {errors.date && <p className="text-xs text-rose-600">{errors.date}</p>}
+                  <FieldError error={errors.date} />
                 </div>
 
                 <div className="space-y-1">
@@ -1586,7 +1810,7 @@ export default function PatientBookingWizard({
                     </div>
                   </div>
                 ))}
-                {errors.slot && <p className="text-xs text-rose-600">{errors.slot}</p>}
+                <FieldError error={errors.slot} />
               </div>
             </div>
           )}
@@ -1627,14 +1851,18 @@ export default function PatientBookingWizard({
                       onChange={(e) => {
                         const file = e.target.files?.[0];
                         if (!file) return;
-                        if (file.size > 5 * 1024 * 1024) {
-                          notify('Prescription file must be smaller than 5 MB.', 'error');
+                        const fErr = validateFile(file, {
+                          required: false,
+                          allowedTypes: ['application/pdf', 'image/png', 'image/jpeg'],
+                          maxBytes: 5 * 1024 * 1024,
+                          label: 'Prescription file',
+                        });
+                        if (fErr) {
+                          setErrors((p) => ({ ...p, prescription: fErr }));
+                          notify(fErr, 'error');
                           return;
                         }
-                        if (!['application/pdf', 'image/png', 'image/jpeg'].includes(file.type)) {
-                          notify('Upload a PDF, PNG, or JPG file.', 'error');
-                          return;
-                        }
+                        setErrors((p) => ({ ...p, prescription: '' }));
                         setMedicalNotes({
                           ...medicalNotes,
                           prescriptionName: file.name,
@@ -1644,6 +1872,7 @@ export default function PatientBookingWizard({
                       }}
                     />
                   </label>
+                  <FieldError error={errors.prescription} />
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-bold uppercase text-slate-500">Existing Medical Conditions</label>
@@ -1724,8 +1953,14 @@ export default function PatientBookingWizard({
                     </div>
                   ))}
                   <div className="flex justify-between text-slate-600">
-                    <span>Service Area Collection Fee ({selectedArea?.name})</span>
-                    <span>{rupees(selectedArea?.collection_fee || 0)}</span>
+                    <span>
+                      {collectionMode === 'lab'
+                        ? 'Lab Visit – No Home Collection Charges'
+                        : `Home Sample Collection Fee (${selectedArea?.name || 'Area'})`}
+                    </span>
+                    <span className={collectionMode === 'lab' ? 'font-bold text-emerald-700' : 'font-semibold'}>
+                      {rupees(collectionCharge)}
+                    </span>
                   </div>
                   <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-extrabold text-blue-700">
                     <span>Final Payable Amount</span>
@@ -1762,17 +1997,24 @@ export default function PatientBookingWizard({
                 </div>
               </div>
 
-              <label className="flex items-start gap-2.5 text-xs text-slate-600 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={termsAccepted}
-                  onChange={(e) => setTermsAccepted(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded text-blue-600"
-                />
-                <span>
-                  I confirm that the patient details are accurate and accept the MuftMadad Diagnostics booking &amp; sample collection Terms &amp; Conditions.
-                </span>
-              </label>
+              <div>
+                <label className="flex items-start gap-2.5 text-xs text-slate-600 cursor-pointer">
+                  <input
+                    name="terms"
+                    type="checkbox"
+                    checked={termsAccepted}
+                    onChange={(e) => {
+                      setTermsAccepted(e.target.checked);
+                      setErrors((p) => ({ ...p, terms: validateStepField('terms', { termsAccepted: e.target.checked }) }));
+                    }}
+                    className={`mt-0.5 h-4 w-4 rounded ${errors.terms ? 'ring-2 ring-red-500 text-red-600' : 'text-blue-600'}`}
+                  />
+                  <span>
+                    I confirm that the patient details are accurate and accept the MuftMadad Diagnostics booking &amp; sample collection Terms &amp; Conditions.
+                  </span>
+                </label>
+                <FieldError error={errors.terms} />
+              </div>
 
               {submitError && (
                 <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-700 font-medium">
@@ -1800,7 +2042,7 @@ export default function PatientBookingWizard({
             ) : (
               <button
                 type="button"
-                disabled={submitting || !termsAccepted}
+                disabled={submitting}
                 onClick={handleConfirmBooking}
                 className={primaryBtn}
               >
@@ -1854,10 +2096,14 @@ export default function PatientBookingWizard({
               <span>Tests Subtotal</span>
               <span className="font-semibold">{rupees(testsSubtotal)}</span>
             </div>
-            <div className="flex justify-between text-slate-600">
-              <span>Area Collection Fee</span>
-              <span className="font-semibold">
-                {selectedArea ? rupees(selectedArea.collection_fee) : 'Select area'}
+            <div className="flex justify-between gap-2 text-slate-600">
+              <span>
+                {collectionMode === 'lab'
+                  ? 'Lab Visit – No Home Collection Charges'
+                  : `Home Sample Collection Fee: ${selectedArea ? rupees(collectionCharge) : 'Select area'}`}
+              </span>
+              <span className={collectionMode === 'lab' ? 'font-bold text-emerald-700' : 'font-semibold'}>
+                {collectionMode === 'lab' ? rupees(0) : selectedArea ? rupees(collectionCharge) : '—'}
               </span>
             </div>
             <div className="flex justify-between border-t border-slate-100 pt-2 text-base font-extrabold text-blue-700">
@@ -1866,11 +2112,15 @@ export default function PatientBookingWizard({
             </div>
           </div>
 
-          {collectionMode === 'home' && selectedArea && (
+          {collectionMode === 'home' && selectedArea ? (
             <p className="text-[11px] text-slate-500 bg-blue-50/70 rounded-xl p-2.5">
               Service area: <strong>{selectedArea.name}</strong> ({selectedArea.pincode})
             </p>
-          )}
+          ) : collectionMode === 'lab' ? (
+            <p className="text-[11px] text-emerald-800 bg-emerald-50 rounded-xl p-2.5 font-medium">
+              Lab Visit – No Home Collection Charges
+            </p>
+          ) : null}
         </aside>
       </div>
     </div>

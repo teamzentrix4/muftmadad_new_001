@@ -1,8 +1,10 @@
 "use client";
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { saveAdminRecord } from '@/lib/admin-save';
 import { MapPin, Save, ArrowLeft } from 'lucide-react';
+import FieldError from '@/components/ui/FieldError';
+import { validateRequired, validateNumber, focusFirstInvalidField, inputErrorBorder } from '@/lib/form-validation';
 
 const API = process.env.NEXT_PUBLIC_API_URL;
 
@@ -19,14 +21,22 @@ export default function AddCityForm() {
     const [savedId, setSavedId] = useState(null);
     const [toast, setToast] = useState(null);
     const [errors, setErrors] = useState({});
+    const formRef = useRef(null);
 
     const validateForm = () => {
-        const newErrors = {};
-        if (!form.name_en.trim()) newErrors.name_en = 'English name is required';
-        if (!form.name_hi.trim()) newErrors.name_hi = 'Hindi name is required';
-        if (!form.slug.trim()) newErrors.slug = 'Slug is required';
-        setErrors(newErrors);
-        return Object.keys(newErrors).length === 0;
+        const newErrors = {
+            name_en: validateRequired(form.name_en, 'English name'),
+            name_hi: validateRequired(form.name_hi, 'Hindi name'),
+            slug: validateRequired(form.slug, 'Slug'),
+            display_order: validateNumber(form.display_order, { required: false, min: 1, integer: true, label: 'Display order' }),
+        };
+        const filtered = Object.fromEntries(Object.entries(newErrors).filter(([, v]) => Boolean(v)));
+        setErrors(filtered);
+        if (Object.keys(filtered).length > 0) {
+            focusFirstInvalidField(filtered, formRef.current);
+            return false;
+        }
+        return true;
     };
 
     const generateSlug = (name) => {
@@ -103,23 +113,21 @@ export default function AddCityForm() {
                 </div>
 
                 <div className="bg-white rounded-2xl shadow-xl p-6 sm:p-8">
-                    <form onSubmit={handleSubmit} className="space-y-6">
+                    <form ref={formRef} noValidate onSubmit={handleSubmit} className="space-y-6">
                         <div>
                             <label className="block text-sm font-semibold text-gray-700 mb-2">
                                 City Name (English) <span className="text-red-500">*</span>
                             </label>
                             <input
+                                name="name_en"
                                 type="text"
                                 value={form.name_en}
                                 onChange={(e) => handleNameChange(e, 'name_en')}
+                                onBlur={() => setErrors(p => ({ ...p, name_en: validateRequired(form.name_en, 'English name') }))}
                                 placeholder="e.g., Moradabad"
-                                className={`w-full px-4 py-3 border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-                                    errors.name_en ? 'border-red-500' : 'border-gray-300'
-                                }`}
+                                className={inputErrorBorder(errors.name_en, 'w-full px-4 py-3 border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 border-gray-300')}
                             />
-                            {errors.name_en && (
-                                <p className="text-red-500 text-sm mt-1">{errors.name_en}</p>
-                            )}
+                            <FieldError error={errors.name_en} />
                         </div>
 
                         <div>
@@ -127,17 +135,15 @@ export default function AddCityForm() {
                                 City Name (Hindi) <span className="text-red-500">*</span>
                             </label>
                             <input
+                                name="name_hi"
                                 type="text"
                                 value={form.name_hi}
                                 onChange={(e) => handleNameChange(e, 'name_hi')}
+                                onBlur={() => setErrors(p => ({ ...p, name_hi: validateRequired(form.name_hi, 'Hindi name') }))}
                                 placeholder="e.g., मुरादाबाद"
-                                className={`w-full px-4 py-3 border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-                                    errors.name_hi ? 'border-red-500' : 'border-gray-300'
-                                }`}
+                                className={inputErrorBorder(errors.name_hi, 'w-full px-4 py-3 border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 border-gray-300')}
                             />
-                            {errors.name_hi && (
-                                <p className="text-red-500 text-sm mt-1">{errors.name_hi}</p>
-                            )}
+                            <FieldError error={errors.name_hi} />
                         </div>
 
                         <div>
@@ -145,17 +151,15 @@ export default function AddCityForm() {
                                 Slug <span className="text-red-500">*</span>
                             </label>
                             <input
+                                name="slug"
                                 type="text"
                                 value={form.slug}
                                 onChange={(e) => handleNameChange(e, 'slug')}
+                                onBlur={() => setErrors(p => ({ ...p, slug: validateRequired(form.slug, 'Slug') }))}
                                 placeholder="e.g., moradabad"
-                                className={`w-full px-4 py-3 border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-                                    errors.slug ? 'border-red-500' : 'border-gray-300'
-                                }`}
+                                className={inputErrorBorder(errors.slug, 'w-full px-4 py-3 border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 border-gray-300')}
                             />
-                            {errors.slug && (
-                                <p className="text-red-500 text-sm mt-1">{errors.slug}</p>
-                            )}
+                            <FieldError error={errors.slug} />
                             <p className="text-gray-500 text-sm mt-1">
                                 Used in URLs. Auto-generated from English name.
                             </p>
@@ -166,12 +170,14 @@ export default function AddCityForm() {
                                 Display Order
                             </label>
                             <input
+                                name="display_order"
                                 type="number"
                                 min="1"
                                 value={form.display_order}
                                 onChange={(e) => setForm({...form, display_order: parseInt(e.target.value) || 1})}
-                                className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                className={inputErrorBorder(errors.display_order, 'w-full px-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500')}
                             />
+                            <FieldError error={errors.display_order} />
                         </div>
 
                         <div>

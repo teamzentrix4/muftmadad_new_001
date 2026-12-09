@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import {
   UsersRound,
   Users,
@@ -37,6 +37,17 @@ import {
   formatINR,
   formatDate,
 } from '@/data/familyPortalData';
+import {
+  validateName,
+  validateMobile,
+  validateEmail,
+  validateDob,
+  validateAddress,
+  validateSelect,
+  sanitizePhoneInput,
+  focusFirstInvalidField,
+  inputErrorBorder,
+} from '@/lib/form-validation';
 import {
   gradCard,
   cardClass,
@@ -748,6 +759,8 @@ export function AllFamiliesPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [editFam, setEditFam] = useState(null);
+  const [editFamErrors, setEditFamErrors] = useState({});
+  const editFamRef = useRef(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
 
   const filtered = data.families.filter((f) => {
@@ -881,35 +894,60 @@ export function AllFamiliesPage() {
         </div>
       )}
 
-      <Modal open={Boolean(editFam)} title="Edit Family Details" onClose={() => setEditFam(null)}>
+      <Modal open={Boolean(editFam)} title="Edit Family Details" onClose={() => { setEditFam(null); setEditFamErrors({}); }}>
         {editFam && (
           <form
+            ref={editFamRef}
+            noValidate
             className="space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
+              const errs = {
+                familyName: validateName(editFam.familyName, { required: true, label: 'Family Name' }),
+                city: validateAddress(editFam.city, { required: true, minLength: 2, label: 'City / Region' }),
+              };
+              const filtered = Object.fromEntries(Object.entries(errs).filter(([, v]) => Boolean(v)));
+              setEditFamErrors(filtered);
+              if (Object.keys(filtered).length > 0) {
+                focusFirstInvalidField(filtered, editFamRef.current);
+                return;
+              }
               updateFamily(editFam.id, {
-                familyName: editFam.familyName,
-                city: editFam.city,
+                familyName: editFam.familyName.trim(),
+                city: editFam.city.trim(),
                 idStatus: editFam.idStatus,
                 kycVerified: editFam.idStatus === 'Active',
               });
               setEditFam(null);
+              setEditFamErrors({});
             }}
           >
-            <Field label="Family Name" required>
+            <Field label="Family Name" required error={editFamErrors.familyName}>
               <input
+                name="familyName"
                 required
-                className={inputClass}
+                className={inputErrorBorder(editFamErrors.familyName, inputClass)}
                 value={editFam.familyName}
-                onChange={(e) => setEditFam({ ...editFam, familyName: e.target.value })}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setEditFam({ ...editFam, familyName: val });
+                  if (editFamErrors.familyName) setEditFamErrors({ ...editFamErrors, familyName: validateName(val, { required: true, label: 'Family Name' }) });
+                }}
+                onBlur={() => setEditFamErrors({ ...editFamErrors, familyName: validateName(editFam.familyName, { required: true, label: 'Family Name' }) })}
               />
             </Field>
-            <Field label="City / Region" required>
+            <Field label="City / Region" required error={editFamErrors.city}>
               <input
+                name="city"
                 required
-                className={inputClass}
+                className={inputErrorBorder(editFamErrors.city, inputClass)}
                 value={editFam.city}
-                onChange={(e) => setEditFam({ ...editFam, city: e.target.value })}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setEditFam({ ...editFam, city: val });
+                  if (editFamErrors.city) setEditFamErrors({ ...editFamErrors, city: validateAddress(val, { required: true, minLength: 2, label: 'City / Region' }) });
+                }}
+                onBlur={() => setEditFamErrors({ ...editFamErrors, city: validateAddress(editFam.city, { required: true, minLength: 2, label: 'City / Region' }) })}
               />
             </Field>
             <Field label="ID Verification Status">
@@ -1093,6 +1131,8 @@ export function FamilyHeadPage() {
   const head = data.members.find((m) => m.id === family?.headMemberId);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState(head || {});
+  const [headErrors, setHeadErrors] = useState({});
+  const headFormRef = useRef(null);
 
   if (!family || !head) {
     return <EmptyState icon={Users} title="No Family Head found" description="Select or register a family first." />;
@@ -1151,35 +1191,70 @@ export function FamilyHeadPage() {
 
       {editing ? (
         <form
+          ref={headFormRef}
+          noValidate
           className="grid grid-cols-1 sm:grid-cols-2 gap-4"
           onSubmit={(e) => {
             e.preventDefault();
+            const errs = {
+              fullName: validateName(form.fullName, { required: true, label: 'Full Name' }),
+              mobile: validateMobile(form.mobile, { required: true, allowInternational: true, label: 'Mobile Number' }),
+              email: validateEmail(form.email, { required: false, label: 'Email' }),
+              emergencyContact: validateMobile(form.emergencyContact, { required: false, allowInternational: true, label: 'Emergency Contact' }),
+            };
+            const filtered = Object.fromEntries(Object.entries(errs).filter(([, v]) => Boolean(v)));
+            setHeadErrors(filtered);
+            if (Object.keys(filtered).length > 0) {
+              focusFirstInvalidField(filtered, headFormRef.current);
+              return;
+            }
             updateMember(head.id, form);
             setEditing(false);
+            setHeadErrors({});
           }}
         >
-          <Field label="Full Name" required>
+          <Field label="Full Name" required error={headErrors.fullName}>
             <input
+              name="fullName"
               required
-              className={inputClass}
+              className={inputErrorBorder(headErrors.fullName, inputClass)}
               value={form.fullName || ''}
-              onChange={(e) => setForm({ ...form, fullName: e.target.value })}
+              onChange={(e) => {
+                const next = { ...form, fullName: e.target.value };
+                setForm(next);
+                if (headErrors.fullName) setHeadErrors({ ...headErrors, fullName: validateName(next.fullName, { required: true, label: 'Full Name' }) });
+              }}
+              onBlur={() => setHeadErrors({ ...headErrors, fullName: validateName(form.fullName, { required: true, label: 'Full Name' }) })}
             />
           </Field>
-          <Field label="Mobile Number" required>
+          <Field label="Mobile Number" required error={headErrors.mobile}>
             <input
+              name="mobile"
               required
-              className={inputClass}
+              type="tel"
+              inputMode="tel"
+              className={inputErrorBorder(headErrors.mobile, inputClass)}
               value={form.mobile || ''}
-              onChange={(e) => setForm({ ...form, mobile: e.target.value })}
+              onChange={(e) => {
+                const next = { ...form, mobile: sanitizePhoneInput(e.target.value, { allowInternational: true }) };
+                setForm(next);
+                if (headErrors.mobile) setHeadErrors({ ...headErrors, mobile: validateMobile(next.mobile, { required: true, allowInternational: true, label: 'Mobile Number' }) });
+              }}
+              onBlur={() => setHeadErrors({ ...headErrors, mobile: validateMobile(form.mobile, { required: true, allowInternational: true, label: 'Mobile Number' }) })}
             />
           </Field>
-          <Field label="Email">
+          <Field label="Email" error={headErrors.email}>
             <input
+              name="email"
               type="email"
-              className={inputClass}
+              className={inputErrorBorder(headErrors.email, inputClass)}
               value={form.email || ''}
-              onChange={(e) => setForm({ ...form, email: e.target.value })}
+              onChange={(e) => {
+                const next = { ...form, email: e.target.value };
+                setForm(next);
+                if (headErrors.email) setHeadErrors({ ...headErrors, email: validateEmail(next.email, { required: false, label: 'Email' }) });
+              }}
+              onBlur={() => setHeadErrors({ ...headErrors, email: validateEmail(form.email, { required: false, label: 'Email' }) })}
             />
           </Field>
           <Field label="Occupation">
@@ -1196,11 +1271,19 @@ export function FamilyHeadPage() {
               onChange={(e) => setForm({ ...form, currentAddress: e.target.value })}
             />
           </Field>
-          <Field label="Emergency Contact">
+          <Field label="Emergency Contact" error={headErrors.emergencyContact}>
             <input
-              className={inputClass}
+              name="emergencyContact"
+              type="tel"
+              inputMode="tel"
+              className={inputErrorBorder(headErrors.emergencyContact, inputClass)}
               value={form.emergencyContact || ''}
-              onChange={(e) => setForm({ ...form, emergencyContact: e.target.value })}
+              onChange={(e) => {
+                const next = { ...form, emergencyContact: sanitizePhoneInput(e.target.value, { allowInternational: true }) };
+                setForm(next);
+                if (headErrors.emergencyContact) setHeadErrors({ ...headErrors, emergencyContact: validateMobile(next.emergencyContact, { required: false, allowInternational: true, label: 'Emergency Contact' }) });
+              }}
+              onBlur={() => setHeadErrors({ ...headErrors, emergencyContact: validateMobile(form.emergencyContact, { required: false, allowInternational: true, label: 'Emergency Contact' }) })}
             />
           </Field>
           <div className="sm:col-span-2 flex justify-end gap-2">
@@ -1414,20 +1497,41 @@ export function AddMemberPage() {
     photoName: '',
   });
   const [errors, setErrors] = useState({});
+  const addMemberFormRef = useRef(null);
+
+  const validateAddField = (field, dataObj = form) => {
+    switch (field) {
+      case 'familyId':
+        return validateSelect(dataObj.familyId, 'Family');
+      case 'fullName':
+        return validateName(dataObj.fullName, { required: true, label: 'Full Name' });
+      case 'dob':
+        return validateDob(dataObj.dob, { required: true, allowFuture: false, label: 'Date of Birth' });
+      case 'mobile':
+        return validateMobile(dataObj.mobile, { required: false, allowInternational: true, label: 'Mobile Number' });
+      case 'email':
+        return validateEmail(dataObj.email, { required: false, label: 'Email Address' });
+      default:
+        return '';
+    }
+  };
 
   const submit = (e) => {
     e.preventDefault();
     const errs = {};
-    if (!form.familyId) errs.familyId = 'Select a family';
-    if (!form.fullName.trim()) errs.fullName = 'Full name is required';
-    if (!form.dob) errs.dob = 'Date of birth is required';
+    for (const f of ['familyId', 'fullName', 'dob', 'mobile', 'email']) {
+      const msg = validateAddField(f);
+      if (msg) errs[f] = msg;
+    }
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
+      focusFirstInvalidField(errs, addMemberFormRef.current);
       return;
     }
     const famHead = data.members.find((m) => m.familyId === form.familyId && m.isHead);
     const created = addMember({
       ...form,
+      fullName: form.fullName.trim(),
       currentAddress: form.currentAddress || famHead?.currentAddress || '',
       permanentAddress: form.currentAddress || famHead?.permanentAddress || '',
       emergencyContact: famHead?.mobile || '',
@@ -1447,12 +1551,17 @@ export function AddMemberPage() {
         </button>
       </div>
 
-      <form onSubmit={submit} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <form ref={addMemberFormRef} noValidate onSubmit={submit} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <Field label="Select Family" required error={errors.familyId}>
           <select
-            className={inputClass}
+            name="familyId"
+            className={inputErrorBorder(errors.familyId, inputClass)}
             value={form.familyId}
-            onChange={(e) => setForm({ ...form, familyId: e.target.value })}
+            onChange={(e) => {
+              const next = { ...form, familyId: e.target.value };
+              setForm(next);
+              setErrors({ ...errors, familyId: validateAddField('familyId', next) });
+            }}
           >
             {data.families.map((f) => (
               <option key={f.id} value={f.id}>
@@ -1478,25 +1587,32 @@ export function AddMemberPage() {
 
         <Field label="Full Name" required error={errors.fullName}>
           <input
-            className={inputClass}
+            name="fullName"
+            className={inputErrorBorder(errors.fullName, inputClass)}
             placeholder="e.g. Priya Sharma"
             value={form.fullName}
             onChange={(e) => {
-              setForm({ ...form, fullName: e.target.value });
-              setErrors({ ...errors, fullName: '' });
+              const next = { ...form, fullName: e.target.value };
+              setForm(next);
+              if (errors.fullName) setErrors({ ...errors, fullName: validateAddField('fullName', next) });
             }}
+            onBlur={() => setErrors({ ...errors, fullName: validateAddField('fullName') })}
           />
         </Field>
 
         <Field label="Date of Birth" required error={errors.dob}>
           <input
+            name="dob"
             type="date"
-            className={inputClass}
+            max={new Date().toISOString().split('T')[0]}
+            className={inputErrorBorder(errors.dob, inputClass)}
             value={form.dob}
             onChange={(e) => {
-              setForm({ ...form, dob: e.target.value });
-              setErrors({ ...errors, dob: '' });
+              const next = { ...form, dob: e.target.value };
+              setForm(next);
+              if (errors.dob) setErrors({ ...errors, dob: validateAddField('dob', next) });
             }}
+            onBlur={() => setErrors({ ...errors, dob: validateAddField('dob') })}
           />
         </Field>
 
@@ -1512,23 +1628,36 @@ export function AddMemberPage() {
           </select>
         </Field>
 
-        <Field label="Mobile Number">
+        <Field label="Mobile Number" error={errors.mobile}>
           <input
+            name="mobile"
             type="tel"
-            className={inputClass}
+            inputMode="tel"
+            className={inputErrorBorder(errors.mobile, inputClass)}
             placeholder="+91 98XXXXXXXX"
             value={form.mobile}
-            onChange={(e) => setForm({ ...form, mobile: e.target.value })}
+            onChange={(e) => {
+              const next = { ...form, mobile: sanitizePhoneInput(e.target.value, { allowInternational: true }) };
+              setForm(next);
+              if (errors.mobile) setErrors({ ...errors, mobile: validateAddField('mobile', next) });
+            }}
+            onBlur={() => setErrors({ ...errors, mobile: validateAddField('mobile') })}
           />
         </Field>
 
-        <Field label="Email Address">
+        <Field label="Email Address" error={errors.email}>
           <input
+            name="email"
             type="email"
-            className={inputClass}
+            className={inputErrorBorder(errors.email, inputClass)}
             placeholder="member@example.in"
             value={form.email}
-            onChange={(e) => setForm({ ...form, email: e.target.value })}
+            onChange={(e) => {
+              const next = { ...form, email: e.target.value };
+              setForm(next);
+              if (errors.email) setErrors({ ...errors, email: validateAddField('email', next) });
+            }}
+            onBlur={() => setErrors({ ...errors, email: validateAddField('email') })}
           />
         </Field>
 

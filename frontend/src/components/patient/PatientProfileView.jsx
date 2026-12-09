@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   User,
   HeartPulse,
@@ -9,59 +9,133 @@ import {
   ShieldCheck,
   Lock,
   CheckCircle2,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import {
   cardClass,
   inputClass,
   primaryBtn,
   BLOOD_GROUPS,
-  isValidPhone,
-  isValidEmail,
-  isValidPin,
 } from './patientPortalUtils';
+import FieldError from '@/components/ui/FieldError';
+import {
+  validateName,
+  validateMobile,
+  validateEmail,
+  validateDob,
+  validatePincode,
+  validatePassword,
+  validateConfirmPassword,
+  sanitizePhoneInput,
+  focusFirstInvalidField,
+  inputErrorBorder,
+} from '@/lib/form-validation';
 
 export default function PatientProfileView({ user, profile, onSaveProfile, notify }) {
   const [subTab, setSubTab] = useState('personal');
   const [form, setForm] = useState(profile);
+  const [profileErrors, setProfileErrors] = useState({});
   const [passwordForm, setPasswordForm] = useState({
     currentPassword: '',
     newPassword: '',
     confirmPassword: '',
   });
+  const [passwordErrors, setPasswordErrors] = useState({});
+  const [showPwd, setShowPwd] = useState({ current: false, next: false, confirm: false });
+  const profileFormRef = useRef(null);
+  const pwdFormRef = useRef(null);
+
+  const validateProfileField = (field, data = form) => {
+    switch (field) {
+      case 'fullName':
+        return validateName(data.fullName, { required: true, label: 'Full Name' });
+      case 'dob':
+        return validateDob(data.dob, { required: false, allowFuture: false, label: 'Date of Birth' });
+      case 'mobile':
+        return validateMobile(data.mobile, { required: false, label: 'Mobile number' });
+      case 'email':
+        return validateEmail(data.email, { required: false, label: 'Email address' });
+      case 'pincode':
+        return validatePincode(data.pincode, { required: false, label: 'PIN code' });
+      case 'emergencyContact':
+        return validateMobile(data.emergencyContact, { required: false, label: 'Emergency contact number' });
+      default:
+        return '';
+    }
+  };
+
+  const handleFieldChange = (field, rawValue) => {
+    let val = rawValue;
+    if (field === 'mobile' || field === 'emergencyContact') {
+      val = sanitizePhoneInput(rawValue, { allowInternational: false });
+    } else if (field === 'pincode') {
+      val = String(rawValue || '').replace(/\D/g, '').slice(0, 6);
+    }
+    const next = { ...form, [field]: val };
+    setForm(next);
+    if (profileErrors[field]) {
+      setProfileErrors((prev) => ({ ...prev, [field]: validateProfileField(field, next) }));
+    }
+  };
+
+  const handleFieldBlur = (field) => {
+    setProfileErrors((prev) => ({ ...prev, [field]: validateProfileField(field) }));
+  };
 
   const handleSave = (e) => {
     e.preventDefault();
-    if (!form.fullName?.trim()) {
-      notify('Full Name is required.', 'error');
-      return;
-    }
-    if (form.mobile && !isValidPhone(form.mobile)) {
-      notify('Enter a valid 10-digit mobile number.', 'error');
-      return;
-    }
-    if (!isValidEmail(form.email)) {
-      notify('Enter a valid email address.', 'error');
-      return;
-    }
-    if (form.pincode && !isValidPin(form.pincode)) {
-      notify('PIN code must be 6 digits.', 'error');
+    const nextErrors = {
+      fullName: validateProfileField('fullName'),
+      dob: validateProfileField('dob'),
+      mobile: validateProfileField('mobile'),
+      email: validateProfileField('email'),
+      pincode: validateProfileField('pincode'),
+      emergencyContact: validateProfileField('emergencyContact'),
+    };
+    const filtered = Object.fromEntries(Object.entries(nextErrors).filter(([, v]) => Boolean(v)));
+    setProfileErrors(filtered);
+    if (Object.keys(filtered).length > 0) {
+      if (filtered.fullName || filtered.dob || filtered.mobile || filtered.email || filtered.pincode) {
+        setSubTab('personal');
+      } else if (filtered.emergencyContact) {
+        setSubTab('medical');
+      }
+      setTimeout(() => focusFirstInvalidField(filtered, profileFormRef.current), 30);
       return;
     }
     onSaveProfile(form);
     notify('Health profile updated! It will auto-fill future bookings.');
   };
 
+  const validatePwdField = (field, data = passwordForm) => {
+    if (field === 'currentPassword') {
+      return data.currentPassword ? '' : 'Current password is required.';
+    }
+    if (field === 'newPassword') {
+      return validatePassword(data.newPassword, { required: true, requireComplexity: true, label: 'New password' });
+    }
+    if (field === 'confirmPassword') {
+      return validateConfirmPassword(data.newPassword, data.confirmPassword, { required: true });
+    }
+    return '';
+  };
+
   const handlePasswordSubmit = (e) => {
     e.preventDefault();
-    if (!passwordForm.currentPassword || passwordForm.newPassword.length < 8) {
-      notify('New password must be at least 8 characters.', 'error');
-      return;
-    }
-    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
-      notify('New password and confirmation do not match.', 'error');
+    const errs = {
+      currentPassword: validatePwdField('currentPassword'),
+      newPassword: validatePwdField('newPassword'),
+      confirmPassword: validatePwdField('confirmPassword'),
+    };
+    const filtered = Object.fromEntries(Object.entries(errs).filter(([, v]) => Boolean(v)));
+    setPasswordErrors(filtered);
+    if (Object.keys(filtered).length > 0) {
+      focusFirstInvalidField(filtered, pwdFormRef.current);
       return;
     }
     setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+    setPasswordErrors({});
     notify('Password change request noted. Contact support if your account requires OTP reset.');
   };
 
@@ -110,7 +184,7 @@ export default function PatientProfileView({ user, profile, onSaveProfile, notif
 
       {/* Personal & Medical Tabs */}
       {subTab !== 'settings' ? (
-        <form onSubmit={handleSave} className={cardClass + ' space-y-5'}>
+        <form ref={profileFormRef} noValidate onSubmit={handleSave} className={cardClass + ' space-y-5'}>
           {subTab === 'personal' && (
             <>
               <h3 className="text-lg font-bold text-slate-900">Personal Information</h3>
@@ -118,20 +192,27 @@ export default function PatientProfileView({ user, profile, onSaveProfile, notif
                 <div className="space-y-1">
                   <label className="text-xs font-bold uppercase text-slate-500">Full Name *</label>
                   <input
+                    name="fullName"
                     required
-                    className={inputClass}
+                    className={inputErrorBorder(profileErrors.fullName, inputClass)}
                     value={form.fullName}
-                    onChange={(e) => setForm({ ...form, fullName: e.target.value })}
+                    onChange={(e) => handleFieldChange('fullName', e.target.value)}
+                    onBlur={() => handleFieldBlur('fullName')}
                   />
+                  <FieldError error={profileErrors.fullName} />
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-bold uppercase text-slate-500">Date of Birth</label>
                   <input
+                    name="dob"
                     type="date"
-                    className={inputClass}
+                    max={new Date().toISOString().split('T')[0]}
+                    className={inputErrorBorder(profileErrors.dob, inputClass)}
                     value={form.dob}
-                    onChange={(e) => setForm({ ...form, dob: e.target.value })}
+                    onChange={(e) => handleFieldChange('dob', e.target.value)}
+                    onBlur={() => handleFieldBlur('dob')}
                   />
+                  <FieldError error={profileErrors.dob} />
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-bold uppercase text-slate-500">Gender</label>
@@ -164,20 +245,28 @@ export default function PatientProfileView({ user, profile, onSaveProfile, notif
                 <div className="space-y-1">
                   <label className="text-xs font-bold uppercase text-slate-500">Mobile Number</label>
                   <input
+                    name="mobile"
                     type="tel"
-                    className={inputClass}
+                    inputMode="numeric"
+                    maxLength={10}
+                    className={inputErrorBorder(profileErrors.mobile, inputClass)}
                     value={form.mobile}
-                    onChange={(e) => setForm({ ...form, mobile: e.target.value })}
+                    onChange={(e) => handleFieldChange('mobile', e.target.value)}
+                    onBlur={() => handleFieldBlur('mobile')}
                   />
+                  <FieldError error={profileErrors.mobile} />
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-bold uppercase text-slate-500">Email Address</label>
                   <input
+                    name="email"
                     type="email"
-                    className={inputClass}
+                    className={inputErrorBorder(profileErrors.email, inputClass)}
                     value={form.email}
-                    onChange={(e) => setForm({ ...form, email: e.target.value })}
+                    onChange={(e) => handleFieldChange('email', e.target.value)}
+                    onBlur={() => handleFieldBlur('email')}
                   />
+                  <FieldError error={profileErrors.email} />
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-bold uppercase text-slate-500">House / Flat No.</label>
@@ -206,13 +295,15 @@ export default function PatientProfileView({ user, profile, onSaveProfile, notif
                 <div className="space-y-1">
                   <label className="text-xs font-bold uppercase text-slate-500">PIN Code</label>
                   <input
+                    name="pincode"
+                    inputMode="numeric"
                     maxLength={6}
-                    className={inputClass}
+                    className={inputErrorBorder(profileErrors.pincode, inputClass)}
                     value={form.pincode}
-                    onChange={(e) =>
-                      setForm({ ...form, pincode: e.target.value.replace(/\D/g, '').slice(0, 6) })
-                    }
+                    onChange={(e) => handleFieldChange('pincode', e.target.value)}
+                    onBlur={() => handleFieldBlur('pincode')}
                   />
+                  <FieldError error={profileErrors.pincode} />
                 </div>
               </div>
             </>
@@ -261,12 +352,17 @@ export default function PatientProfileView({ user, profile, onSaveProfile, notif
                 <div className="space-y-1">
                   <label className="text-xs font-bold uppercase text-slate-500">Emergency Contact Number</label>
                   <input
+                    name="emergencyContact"
                     type="tel"
-                    className={inputClass}
+                    inputMode="numeric"
+                    maxLength={10}
+                    className={inputErrorBorder(profileErrors.emergencyContact, inputClass)}
                     placeholder="10-digit emergency mobile"
                     value={form.emergencyContact}
-                    onChange={(e) => setForm({ ...form, emergencyContact: e.target.value })}
+                    onChange={(e) => handleFieldChange('emergencyContact', e.target.value)}
+                    onBlur={() => handleFieldBlur('emergencyContact')}
                   />
+                  <FieldError error={profileErrors.emergencyContact} />
                 </div>
                 <div className="sm:col-span-2 space-y-1">
                   <label className="text-xs font-bold uppercase text-slate-500">Medical History Notes</label>
@@ -319,37 +415,90 @@ export default function PatientProfileView({ user, profile, onSaveProfile, notif
           </form>
 
           {/* Change Password */}
-          <form onSubmit={handlePasswordSubmit} className={cardClass + ' space-y-4'}>
+          <form ref={pwdFormRef} noValidate onSubmit={handlePasswordSubmit} className={cardClass + ' space-y-4'}>
             <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
               <Lock className="w-5 h-5 text-blue-600" /> Change Password
             </h3>
             <div className="space-y-3">
               <div className="space-y-1">
-                <label className="text-xs font-bold uppercase text-slate-500">Current Password</label>
-                <input
-                  type="password"
-                  className={inputClass}
-                  value={passwordForm.currentPassword}
-                  onChange={(e) => setPasswordForm({ ...passwordForm, currentPassword: e.target.value })}
-                />
+                <label className="text-xs font-bold uppercase text-slate-500">Current Password *</label>
+                <div className="relative">
+                  <input
+                    name="currentPassword"
+                    type={showPwd.current ? 'text' : 'password'}
+                    className={inputErrorBorder(passwordErrors.currentPassword, inputClass + ' pr-10')}
+                    value={passwordForm.currentPassword}
+                    onChange={(e) => {
+                      const next = { ...passwordForm, currentPassword: e.target.value };
+                      setPasswordForm(next);
+                      if (passwordErrors.currentPassword) setPasswordErrors((p) => ({ ...p, currentPassword: validatePwdField('currentPassword', next) }));
+                    }}
+                    onBlur={() => setPasswordErrors((p) => ({ ...p, currentPassword: validatePwdField('currentPassword') }))}
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPwd.current ? 'Hide password' : 'Show password'}
+                    onClick={() => setShowPwd((s) => ({ ...s, current: !s.current }))}
+                    className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-600"
+                  >
+                    {showPwd.current ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <FieldError error={passwordErrors.currentPassword} />
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-bold uppercase text-slate-500">New Password (min 8 chars)</label>
-                <input
-                  type="password"
-                  className={inputClass}
-                  value={passwordForm.newPassword}
-                  onChange={(e) => setPasswordForm({ ...passwordForm, newPassword: e.target.value })}
-                />
+                <label className="text-xs font-bold uppercase text-slate-500">New Password *</label>
+                <div className="relative">
+                  <input
+                    name="newPassword"
+                    type={showPwd.next ? 'text' : 'password'}
+                    className={inputErrorBorder(passwordErrors.newPassword, inputClass + ' pr-10')}
+                    value={passwordForm.newPassword}
+                    onChange={(e) => {
+                      const next = { ...passwordForm, newPassword: e.target.value };
+                      setPasswordForm(next);
+                      if (passwordErrors.newPassword) setPasswordErrors((p) => ({ ...p, newPassword: validatePwdField('newPassword', next) }));
+                      if (passwordErrors.confirmPassword && next.confirmPassword) setPasswordErrors((p) => ({ ...p, confirmPassword: validatePwdField('confirmPassword', next) }));
+                    }}
+                    onBlur={() => setPasswordErrors((p) => ({ ...p, newPassword: validatePwdField('newPassword') }))}
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPwd.next ? 'Hide password' : 'Show password'}
+                    onClick={() => setShowPwd((s) => ({ ...s, next: !s.next }))}
+                    className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-600"
+                  >
+                    {showPwd.next ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <FieldError error={passwordErrors.newPassword} />
+                <p className="text-[11px] text-slate-400">Min 8 characters with uppercase, lowercase, number, and special character.</p>
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-bold uppercase text-slate-500">Confirm New Password</label>
-                <input
-                  type="password"
-                  className={inputClass}
-                  value={passwordForm.confirmPassword}
-                  onChange={(e) => setPasswordForm({ ...passwordForm, confirmPassword: e.target.value })}
-                />
+                <label className="text-xs font-bold uppercase text-slate-500">Confirm New Password *</label>
+                <div className="relative">
+                  <input
+                    name="confirmPassword"
+                    type={showPwd.confirm ? 'text' : 'password'}
+                    className={inputErrorBorder(passwordErrors.confirmPassword, inputClass + ' pr-10')}
+                    value={passwordForm.confirmPassword}
+                    onChange={(e) => {
+                      const next = { ...passwordForm, confirmPassword: e.target.value };
+                      setPasswordForm(next);
+                      if (passwordErrors.confirmPassword) setPasswordErrors((p) => ({ ...p, confirmPassword: validatePwdField('confirmPassword', next) }));
+                    }}
+                    onBlur={() => setPasswordErrors((p) => ({ ...p, confirmPassword: validatePwdField('confirmPassword') }))}
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPwd.confirm ? 'Hide password' : 'Show password'}
+                    onClick={() => setShowPwd((s) => ({ ...s, confirm: !s.confirm }))}
+                    className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-600"
+                  >
+                    {showPwd.confirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <FieldError error={passwordErrors.confirmPassword} />
               </div>
             </div>
             <button type="submit" className={primaryBtn + ' w-full'}>

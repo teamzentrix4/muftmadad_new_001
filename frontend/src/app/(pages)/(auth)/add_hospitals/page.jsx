@@ -1,7 +1,7 @@
 "use client";
 import Navbar from "@/components/Navbar";
 import { Image as ImageIcon } from "lucide-react";
-import React, { Fragment, useState, useEffect } from "react";
+import React, { Fragment, useState, useEffect, useRef } from "react";
 import {
   Save,
   ChevronLeft,
@@ -25,6 +25,8 @@ import {
 import { cleanDirectoryInput, directoryContactError } from '@/lib/directory-validation';
 import axios from "axios";
 import { v4 as uuidv4 } from "uuid";
+import FieldError from '@/components/ui/FieldError';
+import { validateName, validateEmail, validateMobile, validateAddress, focusFirstInvalidField, inputErrorBorder } from '@/lib/form-validation';
 
 // ─── CertificateUploadField ───────────────────────────────────────────────────
 const CertificateUploadField = ({ files, onAdd, onRemove }) => {
@@ -494,6 +496,8 @@ const DoctorForm = ({ onAddToList, hospitalName, onDirtyChange }) => {
   }, [doctorData, localArrayInputs, onDirtyChange]);
   const [doctorStep, setDoctorStep] = useState(1);
   const [error, setError] = useState("");
+  const [docErrors, setDocErrors] = useState({});
+  const docFormRef = useRef(null);
 
   const doctorSteps = [
     { id: 1, label: "Basic Info" },
@@ -502,13 +506,22 @@ const DoctorForm = ({ onAddToList, hospitalName, onDirtyChange }) => {
     { id: 4, label: "Additional" },
   ];
 
+  const validateDocField = (field, data = doctorData) => {
+    if (field === "name") return validateName(data.name, { required: true, label: "Doctor name" });
+    if (field === "email") return validateEmail(data.email, { required: true, label: "Doctor email" });
+    if (field === "phone") return validateMobile(data.phone, { required: false, label: "Phone number" });
+    return "";
+  };
+
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
     e.target.setCustomValidity('');
-    setDoctorData((prev) => ({
-      ...prev,
-      [name]: type === "checkbox" ? checked : cleanDirectoryInput(name, value),
-    }));
+    const nextVal = type === "checkbox" ? checked : cleanDirectoryInput(name, value);
+    const nextData = { ...doctorData, [name]: nextVal };
+    setDoctorData(nextData);
+    if (docErrors[name]) {
+      setDocErrors((p) => ({ ...p, [name]: validateDocField(name, nextData) }));
+    }
   };
 
   const handleArrayInputChange = (e, field) => {
@@ -524,22 +537,25 @@ const DoctorForm = ({ onAddToList, hospitalName, onDirtyChange }) => {
   };
 
   const handleAddToList = () => {
+    const errs = {
+      name: validateDocField("name"),
+      email: validateDocField("email"),
+      phone: validateDocField("phone"),
+    };
     const contactError = directoryContactError(doctorData);
-    if (contactError) { setError(contactError); setDoctorStep(1); return; }
-    if (!doctorData.name.trim()) {
-      setError("Doctor name is required.");
-      return;
+    if (contactError && !errs.name && !errs.email && !errs.phone) {
+      errs.name = contactError;
     }
-    if (!doctorData.email.trim()) {
-      setError("Doctor email is required.");
-      return;
-    }
-    const emailRegex = /^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$/;
-    if (!emailRegex.test(doctorData.email.trim())) {
-      setError("Please enter a valid email (e.g. ajeet@gmail.com)");
+    const filtered = Object.fromEntries(Object.entries(errs).filter(([, v]) => Boolean(v)));
+    setDocErrors(filtered);
+    if (Object.keys(filtered).length > 0) {
+      setDoctorStep(1);
+      setError(Object.values(filtered)[0]);
+      setTimeout(() => focusFirstInvalidField(filtered, docFormRef.current), 30);
       return;
     }
     setError("");
+    setDocErrors({});
     const finalDoctor = {
       ...doctorData,
       ...Object.fromEntries(Object.entries(localArrayInputs).map(([key, value]) => [key, value.split(',').map(x => x.trim()).filter(Boolean)])),
@@ -557,7 +573,7 @@ const DoctorForm = ({ onAddToList, hospitalName, onDirtyChange }) => {
     "w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all text-sm";
 
   return (
-    <div className="border-2 border-blue-200 rounded-xl p-6 bg-blue-50/40">
+    <div ref={docFormRef} className="border-2 border-blue-200 rounded-xl p-6 bg-blue-50/40">
       <div className="flex gap-2 mb-6 flex-wrap">
         {doctorSteps.map((s) => (
           <button
@@ -575,16 +591,18 @@ const DoctorForm = ({ onAddToList, hospitalName, onDirtyChange }) => {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label className="block text-sm font-semibold text-gray-700 mb-1">
-              Name <span className="text-red-500"></span>
+              Name <span className="text-red-500">*</span>
             </label>
             <input
               type="text"
               name="name"
               value={doctorData.name}
               onChange={handleChange}
+              onBlur={() => setDocErrors((p) => ({ ...p, name: validateDocField("name") }))}
               placeholder="Dr. Full Name"
-              className={inputCls}
+              className={inputErrorBorder(docErrors.name, inputCls)}
             />
+            <FieldError error={docErrors.name} />
           </div>
           <div>
             <label className="block text-sm font-semibold text-gray-700 mb-1">
@@ -593,12 +611,13 @@ const DoctorForm = ({ onAddToList, hospitalName, onDirtyChange }) => {
             <input
               type="email"
               name="email"
-                            onBlur={e => { const invalid = e.target.value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e.target.value); e.target.setCustomValidity(invalid ? 'Invalid email. Use name@example.com.' : ''); if (invalid) e.target.reportValidity(); }}
+              onBlur={() => setDocErrors((p) => ({ ...p, email: validateDocField("email") }))}
               value={doctorData.email}
               onChange={handleChange}
               placeholder="doctor@example.com"
-              className={inputCls}
+              className={inputErrorBorder(docErrors.email, inputCls)}
             />
+            <FieldError error={docErrors.email} />
           </div>
           <div>
             <label className="block text-sm font-semibold text-gray-700 mb-1">
@@ -607,14 +626,14 @@ const DoctorForm = ({ onAddToList, hospitalName, onDirtyChange }) => {
             <input
               type="text"
               name="phone"
-                            inputMode="numeric"
-                            pattern="[6-9][0-9]{9}"
-                            onBlur={e => { const invalid = e.target.value && !/^[6-9][0-9]{9}$/.test(e.target.value); e.target.setCustomValidity(invalid ? 'Invalid mobile number. Enter 10 digits starting with 6, 7, 8 or 9.' : ''); if (invalid) e.target.reportValidity(); }}
+              inputMode="numeric"
+              onBlur={() => setDocErrors((p) => ({ ...p, phone: validateDocField("phone") }))}
               value={doctorData.phone}
               onChange={handleChange}
               placeholder="+91 9876543210"
-              className={inputCls}
+              className={inputErrorBorder(docErrors.phone, inputCls)}
             />
+            <FieldError error={docErrors.phone} />
           </div>
           <div className="md:col-span-2">
             <ImageUploadField
@@ -1144,6 +1163,16 @@ const AdminHospitalForm = () => {
   });
   const [showDoctorForm, setShowDoctorForm] = useState(false);
   const [doctorFormDirty, setDoctorFormDirty] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({});
+  const formRef = useRef(null);
+
+  const validateHospitalField = (field, data = formData) => {
+    if (field === "name") return validateName(data.name, { required: true, label: "Hospital name" });
+    if (field === "phone") return validateMobile(data.phone, { required: true, label: "Phone number" });
+    if (field === "email") return validateEmail(data.email, { required: true, label: "Email address" });
+    if (field === "address") return validateAddress(data.address, { required: true, minLength: 5, label: "Address" });
+    return "";
+  };
 
   useEffect(() => {
     try {
@@ -1154,10 +1183,12 @@ const AdminHospitalForm = () => {
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
     e.target.setCustomValidity('');
-    setFormData((prev) => ({
-      ...prev,
-      [name]: type === "checkbox" ? checked : cleanDirectoryInput(name, value),
-    }));
+    const nextVal = type === "checkbox" ? checked : cleanDirectoryInput(name, value);
+    const nextData = { ...formData, [name]: nextVal };
+    setFormData(nextData);
+    if (fieldErrors[name]) {
+      setFieldErrors((p) => ({ ...p, [name]: validateHospitalField(name, nextData) }));
+    }
   };
 
   const handleArrayInputChange = (e, field) => {
@@ -1251,22 +1282,25 @@ const AdminHospitalForm = () => {
 
   const handleNext = () => {
     if (currentStep === 1) {
-      if (!formData.name.trim()) {
-        setMessage({ type: "error", text: "Hospital name is required." });
-        return;
-      }
-      if (!formData.phone.trim()) {
-        setMessage({ type: "error", text: "Phone number is required." });
-        return;
-      }
-      if (!formData.email.trim()) {
-        setMessage({ type: "error", text: "Email is required." });
+      const errs = {
+        name: validateHospitalField("name"),
+        phone: validateHospitalField("phone"),
+        email: validateHospitalField("email"),
+      };
+      const filtered = Object.fromEntries(Object.entries(errs).filter(([, v]) => Boolean(v)));
+      if (Object.keys(filtered).length > 0) {
+        setFieldErrors((p) => ({ ...p, ...filtered }));
+        setMessage({ type: "error", text: Object.values(filtered)[0] });
+        focusFirstInvalidField(filtered, formRef.current);
         return;
       }
     }
     if (currentStep === 2) {
-      if (!formData.address.trim()) {
-        setMessage({ type: "error", text: "Address is required." });
+      const addrErr = validateHospitalField("address");
+      if (addrErr) {
+        setFieldErrors((p) => ({ ...p, address: addrErr }));
+        setMessage({ type: "error", text: addrErr });
+        focusFirstInvalidField({ address: addrErr }, formRef.current);
         return;
       }
     }
@@ -1325,31 +1359,27 @@ const AdminHospitalForm = () => {
   const handleSubmit = async (e, createNext = false) => {
     e?.preventDefault();
     if (loading) return;
-    const contactError = directoryContactError(formData);
-    if (contactError) { setMessage({ type: 'error', text: contactError }); setCurrentStep(1); return; }
     if (showDoctorForm && doctorFormDirty) {
       setMessage({ type: "error", text: "Use Add to List for the open doctor form before saving the hospital, so its details are included." });
       setCurrentStep(9); return;
     }
-    // Validate required fields
-    if (!formData.name.trim()) {
-      setMessage({ type: "error", text: "Hospital name is required." });
-      setCurrentStep(1);
-      return;
+    const errs = {
+      name: validateHospitalField("name"),
+      phone: validateHospitalField("phone"),
+      email: validateHospitalField("email"),
+      address: validateHospitalField("address"),
+    };
+    const contactError = directoryContactError(formData);
+    if (contactError && !errs.name && !errs.phone && !errs.email) {
+      errs.name = contactError;
     }
-    if (!formData.phone.trim()) {
-      setMessage({ type: "error", text: "Phone number is required." });
-      setCurrentStep(1);
-      return;
-    }
-    if (!formData.email.trim()) {
-      setMessage({ type: "error", text: "Email is required." });
-      setCurrentStep(1);
-      return;
-    }
-    if (!formData.address.trim()) {
-      setMessage({ type: "error", text: "Address is required." });
-      setCurrentStep(2);
+    const filtered = Object.fromEntries(Object.entries(errs).filter(([, v]) => Boolean(v)));
+    setFieldErrors(filtered);
+    if (Object.keys(filtered).length > 0) {
+      const targetStep = (filtered.name || filtered.phone || filtered.email) ? 1 : 2;
+      setCurrentStep(targetStep);
+      setMessage({ type: "error", text: Object.values(filtered)[0] });
+      setTimeout(() => focusFirstInvalidField(filtered, formRef.current), 30);
       return;
     }
 
@@ -1544,6 +1574,8 @@ const AdminHospitalForm = () => {
           )}
 
           <form
+            ref={formRef}
+            noValidate
             onSubmit={handleSubmit}
             onKeyDown={(e) => {
               if (e.key === "Enter") e.preventDefault();
@@ -1582,11 +1614,13 @@ const AdminHospitalForm = () => {
                       name="name"
                       value={formData.name}
                       onChange={handleNameChange}
+                      onBlur={() => setFieldErrors((p) => ({ ...p, name: validateHospitalField("name") }))}
                       required
                       maxLength={200}
                       placeholder="Enter hospital name"
-                      className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+                      className={inputErrorBorder(fieldErrors.name, "w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all")}
                     />
+                    <FieldError error={fieldErrors.name} />
                   </div>
                   <div className="md:col-span-2">
                     <label className="block text-sm font-semibold text-gray-700 mb-2">
@@ -1612,16 +1646,16 @@ const AdminHospitalForm = () => {
                     <input
                       type="tel"
                       name="phone"
-                            inputMode="numeric"
-                            pattern="[6-9][0-9]{9}"
-                            onBlur={e => { const invalid = e.target.value && !/^[6-9][0-9]{9}$/.test(e.target.value); e.target.setCustomValidity(invalid ? 'Invalid mobile number. Enter 10 digits starting with 6, 7, 8 or 9.' : ''); if (invalid) e.target.reportValidity(); }}
+                      inputMode="numeric"
+                      onBlur={() => setFieldErrors((p) => ({ ...p, phone: validateHospitalField("phone") }))}
                       value={formData.phone}
                       onChange={handleChange}
                       required
                       maxLength={10}
                       placeholder="+91 1234567890"
-                      className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+                      className={inputErrorBorder(fieldErrors.phone, "w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all")}
                     />
+                    <FieldError error={fieldErrors.phone} />
                   </div>
                   <div>
                     <label className="block text-sm font-semibold text-gray-700 mb-2">
@@ -1630,14 +1664,15 @@ const AdminHospitalForm = () => {
                     <input
                       type="email"
                       name="email"
-                            onBlur={e => { const invalid = e.target.value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e.target.value); e.target.setCustomValidity(invalid ? 'Invalid email. Use name@example.com.' : ''); if (invalid) e.target.reportValidity(); }}
+                      onBlur={() => setFieldErrors((p) => ({ ...p, email: validateHospitalField("email") }))}
                       value={formData.email}
                       onChange={handleChange}
                       required
                       maxLength={255}
                       placeholder="hospital@example.com"
-                      className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+                      className={inputErrorBorder(fieldErrors.email, "w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all")}
                     />
+                    <FieldError error={fieldErrors.email} />
                   </div>
                   <div className="md:col-span-2">
                     <ImageUploadField
@@ -1675,11 +1710,13 @@ const AdminHospitalForm = () => {
                       name="address"
                       value={formData.address}
                       onChange={handleChange}
+                      onBlur={() => setFieldErrors((p) => ({ ...p, address: validateHospitalField("address") }))}
                       required
                       rows={3}
                       placeholder="Street address, landmark, area"
-                      className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 outline-none transition-all"
+                      className={inputErrorBorder(fieldErrors.address, "w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 outline-none transition-all")}
                     />
+                    <FieldError error={fieldErrors.address} />
                   </div>
                   <div>
                     <label className="block text-sm font-semibold text-gray-700 mb-2">
