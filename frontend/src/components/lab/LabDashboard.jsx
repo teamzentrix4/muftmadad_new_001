@@ -15,12 +15,14 @@ const secondary = 'inline-flex items-center justify-center gap-2 rounded-xl bord
 const card = 'rounded-2xl border border-slate-200 bg-white p-5 shadow-sm';
 const date = v => new Date(v).toLocaleString('en-IN', { dateStyle:'medium', timeStyle:'short' });
 
+const STANDARD_SPECIMENS = ['Serum', 'Whole Blood', 'EDTA Blood', 'Plasma', 'Urine', 'Stool', 'Sputum', 'Swab', 'CSF', 'Other'];
+
 const fields = {
  tests: [
   ['name','Name'],
   ['kind','Type','kind'],
   ['price','Price (INR)','number'],
-  ['sample_type','Sample type'],
+  ['sample_type','Sample / Specimen Type','sample_type'],
   ['turnaround_hours','Report turnaround (hours)','number'],
   ['home_collection','Home Collection Service Available?','home_collection'],
   ['preparation','Patient preparation','textarea'],
@@ -65,11 +67,43 @@ const pipelineSteps = [
 ];
 
 export function MasterForm({ kind, item, masters, onSave, onCancel, busy }) {
- const [form,setForm]=useState(item || {kind:'test',is_active:true,home_collection:true,collection_fee:0,price:0,turnaround_hours:24});
+ const [form,setForm]=useState(item ? { ...item, is_published: item.is_published !== false } : {kind:'test',is_active:true,is_published:true,home_collection:true,collection_fee:0,price:0,turnaround_hours:24,sample_type:'Serum'});
+ const sampleOptions = Array.from(new Set([
+  ...(masters?.sample_types || []).map(s => s.name),
+  ...STANDARD_SPECIMENS,
+  ...(form.sample_type ? [form.sample_type] : [])
+ ])).filter(Boolean);
+ const [customSampleMode, setCustomSampleMode] = useState(false);
+
  return <form className={card+' space-y-4'} onSubmit={e=>{e.preventDefault();onSave(form);}}>
   <div className="flex items-center justify-between"><h3 className="font-bold text-slate-900">{item?'Edit':'Add'} {kind==='tests'?'test / package':title(kind)}</h3><button type="button" onClick={onCancel} aria-label="Close form"><X size={18}/></button></div>
   <div className="grid gap-4 sm:grid-cols-2">{fields[kind].map(([key,label,type])=><Field key={key} label={label}>
-   {type==='kind'||type==='areas'||type==='home_collection'?<select className={input} required value={type==='home_collection'?(form.home_collection!==false?'yes':'no'):(form[key]||'')} onChange={e=>setForm({...form,[key]:type==='home_collection'?(e.target.value==='yes'):e.target.value})}>
+   {type==='sample_type' ? (
+    customSampleMode ? (
+     <div className="flex gap-2">
+      <input className={input} required placeholder="Enter specimen type" value={form.sample_type||''} onChange={e=>setForm({...form,sample_type:e.target.value})}/>
+      <button type="button" className={secondary} onClick={()=>setCustomSampleMode(false)}>List</button>
+     </div>
+    ) : (
+     <select
+      className={input}
+      required
+      value={form.sample_type||''}
+      onChange={e=>{
+       if(e.target.value==='__custom__'){
+        setCustomSampleMode(true);
+        setForm({...form,sample_type:''});
+       }else{
+        setForm({...form,sample_type:e.target.value});
+       }
+      }}
+     >
+      <option value="">Select sample / specimen type</option>
+      {sampleOptions.map(s=><option key={s} value={s}>{s}</option>)}
+      <option value="__custom__">+ Enter custom specimen type…</option>
+     </select>
+    )
+   ) : type==='kind'||type==='areas'||type==='home_collection'?<select className={input} required value={type==='home_collection'?(form.home_collection!==false?'yes':'no'):(form[key]||'')} onChange={e=>setForm({...form,[key]:type==='home_collection'?(e.target.value==='yes'):e.target.value})}>
     {type==='home_collection' ? <>
       <option value="yes">Yes - Home Collection Available (Doorstep pickup)</option>
       <option value="no">No - Service NOT available in home service (Lab Visit Only)</option>
@@ -78,7 +112,10 @@ export function MasterForm({ kind, item, masters, onSave, onCancel, busy }) {
     </>}
    </select>:type==='textarea'?<textarea className={input} rows={3} maxLength={2000} required={key==='address'} value={form[key]||''} onChange={e=>setForm({...form,[key]:e.target.value})}/>:<input className={input} type={type||'text'} min={key==='turnaround_hours'?1:0} step={key==='turnaround_hours'?1:'0.01'} maxLength={500} required value={form[key]??''} onChange={e=>setForm({...form,[key]:e.target.value})}/>}
   </Field>)}</div>
-  <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.is_active} onChange={e=>setForm({...form,is_active:e.target.checked})}/> Active and available</label>
+  <div className="flex flex-wrap gap-5">
+   <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.is_active} onChange={e=>setForm({...form,is_active:e.target.checked})}/> Active and available</label>
+   {kind==='tests'&&<label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.is_published!==false} onChange={e=>setForm({...form,is_published:e.target.checked})}/> Published on Patient Portal</label>}
+  </div>
   <button disabled={busy} className={button}>{busy?'Saving…':'Save'}</button>
  </form>;
 }
@@ -477,7 +514,7 @@ export default function LabDashboard({ tab='overview' }) {
     </div>}
   </>}
   {fields[tab]&&<><div className="flex justify-end"><button className={button} onClick={()=>setEdit({})}><Plus size={16}/>Add {tab==='tests'?'test / package':title(tab)}</button></div>{edit&&<MasterForm key={edit.id||'new'} kind={tab} item={edit.id?edit:null} masters={masters} busy={busy} onCancel={()=>setEdit(null)} onSave={body=>save(`/admin/masters/${tab}${edit.id?'/'+edit.id:''}`,body,edit.id?'PUT':'POST')}/>}
-   {!masters[tab].length?<Empty>No {tab} added yet. Add the first record to get started.</Empty>:<div className="grid gap-4 md:grid-cols-2">{masters[tab].map(item=><div className={card} key={item.id}><div className="flex justify-between gap-3"><h3 className="font-bold">{item.name}</h3><span className={`text-xs ${item.is_active?'text-emerald-700':'text-slate-400'}`}>{item.is_active?'Active':'Inactive'}</span></div><div className="my-3 space-y-1 text-sm text-slate-500">{fields[tab].filter(([key])=>key!=='name').map(([key,label])=><p key={key}><span>{label}: </span>{key==='area_id'?masters.areas.find(a=>String(a.id)===String(item[key]))?.name:key==='home_collection'?(item[key]!==false?'Yes (Doorstep Pickup)':'No (Lab Visit Only)'):item[key]||'—'}</p>)}</div><button className={secondary} onClick={()=>setEdit(item)}>Edit</button></div>)}</div>}
+   {!masters[tab].length?<Empty>No {tab} added yet. Add the first record to get started.</Empty>:<div className="grid gap-4 md:grid-cols-2">{masters[tab].map(item=><div className={card} key={item.id}><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-bold">{item.name}</h3><div className="flex items-center gap-1.5"><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${item.is_active?'bg-emerald-100 text-emerald-700':'bg-slate-100 text-slate-500'}`}>{item.is_active?'Active':'Inactive'}</span>{tab==='tests'&&<span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${item.is_published!==false?'bg-blue-100 text-blue-700':'bg-amber-100 text-amber-800'}`}>{item.is_published!==false?'Published':'Unpublished'}</span>}</div></div><div className="my-3 space-y-1 text-sm text-slate-500">{fields[tab].filter(([key])=>key!=='name').map(([key,label])=><p key={key}><span>{label}: </span>{key==='area_id'?masters.areas.find(a=>String(a.id)===String(item[key]))?.name:key==='home_collection'?(item[key]!==false?'Yes (Doorstep Pickup)':'No (Lab Visit Only)'):item[key]||'—'}</p>)}</div><div className="flex flex-wrap gap-2"><button className={secondary} onClick={()=>setEdit(item)}>Edit</button>{tab==='tests'&&<><button disabled={busy} className={secondary} onClick={()=>save(`/admin/masters/tests/${item.id}`,{...item,is_active:!item.is_active},'PUT')}>{item.is_active?'Deactivate':'Activate'}</button><button disabled={busy} className={secondary} onClick={()=>save(`/admin/masters/tests/${item.id}`,{...item,is_published:item.is_published===false},'PUT')}>{item.is_published!==false?'Unpublish':'Publish'}</button></>}</div></div>)}</div>}
   </>}
   {tab==='access'&&<>
    <div className={card+' space-y-4'}>

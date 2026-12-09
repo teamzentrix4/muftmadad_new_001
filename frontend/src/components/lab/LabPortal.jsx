@@ -9,8 +9,17 @@ import {
 } from 'lucide-react';
 import { labApi, title, rupees } from '@/lib/lab-api';
 import { BookingDetail, BookingForm } from './LabDashboard';
+import PatientPortal from '@/components/patient/PatientPortal';
 
 export default function LabPortal({ workspace=false }) {
+ if (!workspace) {
+  return <PatientPortal />;
+ }
+ return <StaffLabWorkspace />;
+}
+
+function StaffLabWorkspace() {
+ const workspace = true;
  const [catalog,setCatalog]=useState(null),[session,setSession]=useState(null),[bookings,setBookings]=useState([]);
  const [masters,setMasters]=useState({collectors:[],laboratories:[],areas:[]});
  const [selected,setSelected]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(true);

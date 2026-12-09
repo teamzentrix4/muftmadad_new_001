@@ -34,6 +34,7 @@ import {
 import HospitalCareAdmin from '@/components/care/HospitalCareAdmin';
 import LabDashboard from '@/components/lab/LabDashboard';
 import DashboardNavigation from '@/components/lab/DashboardNavigation';
+import FamilyPortal from '@/components/family/FamilyPortal';
 import Navbar from "@/components/Navbar";
 import AdminDoctorForm from "../add_doctors/page";
 import AdminHospitalForm from "../add_hospitals/page";
@@ -3319,6 +3320,9 @@ export default function HospitalDashboard() {
         {page === "list-cities" && <CitiesListPage setPage={setPage} />}
         {page === "list-accounts" && <AccountsListPage setPage={setPage} />}
         {page === "list-staff" && <StaffListPage setPage={setPage} />}
+        {page.startsWith("family-") && (
+          <FamilyPortal activeSubpage={page} onNavigate={setPage} />
+        )}
         {page === "recycle-bin" && <RecycleBinAdmin />}
       </div>
     </div>
