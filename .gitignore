@@ -4,14 +4,8 @@ out/
 coverage/
 .env
 .env.*
-!.env.example
 *.log
 *.tsbuildinfo
 .DS_Store
 .vercel/
 
-.env
-.env.*
-!.env.example
-node_modules/
-.next/

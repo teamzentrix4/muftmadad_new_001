@@ -4,7 +4,7 @@ const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
 const cookieParser = require("cookie-parser");
 const cors = require("cors");
-const { isAllowedOrigin } = require('./config/cors');
+const { corsOptions } = require('./config/cors');
 const pool = require('./config/db');
 
 const authRoutes = require("./routes/auth.routes");
@@ -22,12 +22,7 @@ const app = express();
 
 
 // 1. CORS first
-app.use(cors({
-    origin: (origin, callback) => callback(null, isAllowedOrigin(origin)),
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization"],
-    credentials: true,
-}));
+app.use(cors(corsOptions));
 // 2. Security and parsing
 app.use(helmet({
     crossOriginResourcePolicy: false,

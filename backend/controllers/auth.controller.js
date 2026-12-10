@@ -1,18 +1,21 @@
 const authService = require("../auth/auth.service");
 
+const authCookieOptions = (maxAge) => ({
+    httpOnly: true,
+    // Cross-site frontend/API deployments require a Secure, SameSite=None cookie.
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+    ...(maxAge ? { maxAge } : {}),
+    path: '/',
+});
+
 // Signup
 exports.signupController = async (req, res) => {
     try {
         const { name, email, phone, password, role, account_type, staff_role, post, department, laboratory_id, collector_id } = req.body;
         const result = await authService.signupService({ name, email, phone, password, role, account_type, staff_role, post, department, laboratory_id, collector_id });
 
-        res.cookie('authToken', result.token, {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === 'production',
-            sameSite: 'lax',
-            maxAge: 7 * 24 * 60 * 60 * 1000,
-            path: '/',
-        });
+        res.cookie('authToken', result.token, authCookieOptions(7 * 24 * 60 * 60 * 1000));
 
         // ✅ Also send token in body
         res.status(201).json({
@@ -38,13 +41,7 @@ exports.loginController = async (req, res) => {
             ? 30 * 24 * 60 * 60 * 1000
             : 24 * 60 * 60 * 1000;
 
-        res.cookie('authToken', result.token, {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === 'production',
-            sameSite: 'lax',
-            maxAge,
-            path: '/',
-        });
+        res.cookie('authToken', result.token, authCookieOptions(maxAge));
 
         // ✅ Also send token in body
         res.status(200).json({
@@ -63,12 +60,7 @@ exports.loginController = async (req, res) => {
 // Logout
 exports.logoutController = async (req, res) => {
     try {
-        res.clearCookie('authToken', {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === 'production',
-            sameSite: 'lax',
-            path: '/',
-        });
+        res.clearCookie('authToken', authCookieOptions());
         res.status(200).json({ message: 'Logged out successfully' });
     } catch (error) {
         res.status(500).json({ message: 'Server error' });

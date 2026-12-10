@@ -1,19 +1,31 @@
-const localHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
+const developmentOrigins = new Set([
+    'http://localhost:3000',
+    'http://localhost:5173',
+]);
 
-function isAllowedOrigin(origin) {
-    if (!origin) return true;
-    const configured = (process.env.FRONTEND_URL || '').split(',').map(value => value.trim().replace(/\/$/, '')).filter(Boolean);
-    if (configured.includes(origin)) return true;
-    if (process.env.NODE_ENV === 'production') return false;
-    try {
-        const url = new URL(origin);
-        if (!['http:', 'https:'].includes(url.protocol)) return false;
-        if (localHosts.has(url.hostname)) return true;
-        if (/^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)/.test(url.hostname)) return true;
-        return false;
-    } catch {
-        return false;
-    }
+function configuredOrigins() {
+    // FRONTEND_URL remains supported so existing deployments keep working.
+    return (process.env.CORS_ALLOWED_ORIGINS || process.env.FRONTEND_URL || '')
+        .split(',')
+        .map(value => value.trim().replace(/\/$/, ''))
+        .filter(Boolean);
 }
 
-module.exports = { isAllowedOrigin };
+function isAllowedOrigin(origin) {
+    // Requests without Origin are non-browser requests (health checks, server-to-server).
+    if (!origin) return true;
+    return developmentOrigins.has(origin) || configuredOrigins().includes(origin);
+}
+
+const corsOptions = {
+    origin(origin, callback) {
+        if (isAllowedOrigin(origin)) return callback(null, true);
+        return callback(new Error('Origin is not allowed by CORS'));
+    },
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Accept'],
+    credentials: true,
+    optionsSuccessStatus: 204,
+};
+
+module.exports = { corsOptions, isAllowedOrigin };
