@@ -6,7 +6,7 @@ const { randomBytes, randomUUID } = require('node:crypto');
 const { Pool } = require('pg');
 const express = require('express');
 const jwt = require('jsonwebtoken');
-const { createLabRouter, validateMaster, pdfContent } = require('../routes/lab.routes');
+const { createLabRouter, createDiagnosticTestsRouter, validateMaster, pdfContent } = require('../routes/lab.routes');
 const env = require('dotenv').parse(fs.readFileSync(path.join(__dirname,'../.env')));
 const config = {host:env.DB_HOST,port:env.DB_PORT,user:env.DB_USER,password:env.DB_PASSWORD,database:env.DB_NAME,connectionTimeoutMillis:10000};
 const schema = 'lab_test_'+randomBytes(8).toString('hex');
@@ -23,8 +23,10 @@ before(async()=>{
  await owner.query(`CREATE SCHEMA ${schema}`);
  await db.query('CREATE TABLE users(id bigint PRIMARY KEY,name text,email text,isadmin boolean)');
  await db.query(fs.readFileSync(path.join(__dirname,'../migrations/006_lab_module.sql'),'utf8'));
+ await db.query(fs.readFileSync(path.join(__dirname,'../migrations/017_lab_sample_types_and_catalog.sql'),'utf8'));
+ await db.query(fs.readFileSync(path.join(__dirname,'../migrations/018_lab_booking_collection_mode.sql'),'utf8'));
  await db.query(`INSERT INTO users VALUES(1,'Admin','admin@example.invalid',true),(2,'Patient','patient@example.invalid',false),(3,'Other','other@example.invalid',false),(4,'Collector','collector@example.invalid',false),(5,'Lab','lab@example.invalid',false)`);
- const app=express();app.use(express.json({limit:'8mb'}));app.use('/lab',createLabRouter(db));
+ const app=express();app.use(express.json({limit:'8mb'}));app.use('/lab',createLabRouter(db));app.use('/diagnostic-tests',createDiagnosticTestsRouter(db));
  server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});base=`http://127.0.0.1:${server.address().port}/lab`;
 });
 after(async()=>{
@@ -105,4 +107,101 @@ test('lab workflow persists bookings, protects patient data, verifies samples an
  assert.equal((await request(otherAt+'/status','POST',{status:'cancelled'},3)).status,409);
  assert.equal((await request(otherAt+'/payment','POST',{paid_amount:0,note:'Deposit refunded'})).status,200);
  assert.equal((await request(otherAt+'/status','POST',{status:'cancelled'},3)).status,200);
+});
+test('sample-types and test filtering endpoints return active published tests by sample type and support multi-sample booking',async()=>{
+ const area=(await request('/admin/masters/areas','POST',{name:'Filter Area',pincode:'302001',collection_fee:40})).body;
+ const customUnpub=(await request('/admin/masters/tests','POST',{name:'Unpublished Hair Assay',kind:'test',price:950,sample_type:'Hair Follicle',turnaround_hours:24,is_active:true,is_published:false})).body;
+ const customInactive=(await request('/admin/masters/tests','POST',{name:'Archived Saliva Test',kind:'test',price:250,sample_type:'Saliva',turnaround_hours:24,is_active:false,is_published:true})).body;
+ assert.ok(customUnpub.id && customInactive.id);
+
+ const stRes=await request('/sample-types','GET',null,null);
+ assert.equal(stRes.status,200);
+ const serumSample=stRes.body.sample_types.find(s=>s.sample_type==='Serum');
+ const urineSample=stRes.body.sample_types.find(s=>s.sample_type==='Urine');
+ assert.ok(serumSample && serumSample.id && serumSample.test_count >= 8);
+ assert.ok(urineSample && urineSample.id && urineSample.test_count >= 3);
+ assert.ok(!stRes.body.sample_types.some(s=>s.sample_type==='Hair Follicle'));
+ assert.ok(!stRes.body.sample_types.some(s=>s.sample_type==='Saliva'));
+
+ // Publish Hair Follicle test -> should now appear in sample-types
+ const pubRes=await request(`/admin/masters/tests/${customUnpub.id}`,'PUT',{...customUnpub,is_published:true});
+ assert.equal(pubRes.status,200);
+ const stRes2=await request('/sample-types','GET',null,null);
+ assert.ok(stRes2.body.sample_types.some(s=>s.sample_type==='Hair Follicle'&&s.test_count===1));
+
+ // Filter by sampleTypeId and sample_type
+ const serumByIdRes=await request(`/tests?sampleTypeId=${serumSample.id}`,'GET',null,null);
+ assert.equal(serumByIdRes.status,200);
+ assert.ok(serumByIdRes.body.tests.length >= 8);
+ assert.ok(serumByIdRes.body.tests.every(x=>x.sample_type==='Serum'));
+
+ // Alias /api/diagnostic-tests endpoints
+ const diagUrl=base.replace(/\/lab$/,'/diagnostic-tests');
+ const diagSampleRes=await fetch(`${diagUrl}/sample-types`).then(r=>r.json());
+ assert.ok(diagSampleRes.sample_types.some(s=>s.sample_type==='Serum'));
+ const diagTestsRes=await fetch(`${diagUrl}?sampleTypeId=${urineSample.id}`).then(r=>r.json());
+ assert.ok(diagTestsRes.tests.length >= 3 && diagTestsRes.tests.every(x=>x.sample_type==='Urine'));
+
+ const searchRes=await request('/tests?sample_type=Serum&search=Liver','GET',null,null);
+ assert.equal(searchRes.status,200);
+ assert.ok(searchRes.body.tests.some(t=>t.name.includes('Liver Function Test')));
+
+ const lft=searchRes.body.tests.find(t=>t.name.includes('Liver Function Test'));
+ const urineTest=diagTestsRes.tests[0];
+ assert.equal((await request(`/tests/${customInactive.id}`,'GET',null,null)).status,404);
+
+ const multiBooking=await request('/bookings','POST',{
+  request_key:randomUUID(),
+  patient_name:'Multi Sample Patient',
+  phone:'9876543210',
+  address:'42 Vaishali Nagar',
+  area_id:area.id,
+  collection_at:new Date(Date.now()+86400000).toISOString(),
+  test_ids:[lft.id,urineTest.id,lft.id],
+ },2);
+ assert.equal(multiBooking.status,201);
+ assert.equal(Number(multiBooking.body.total),Number(lft.price)+Number(urineTest.price)+40);
+ assert.equal(Number(multiBooking.body.collection_fee),40);
+ assert.equal(multiBooking.body.collection_mode,'home');
+});
+test('collection fee is INR 0 for lab visit and ignores client fee manipulation',async()=>{
+ const area=(await request('/admin/masters/areas','POST',{name:'Fee Check Area',pincode:'302002',collection_fee:200})).body;
+ const serumRes=await request('/tests?sample_type=Serum&search=Liver','GET',null,null);
+ const lft=serumRes.body.tests[0];
+ const csfRes=await request('/tests?sample_type=CSF','GET',null,null);
+ const csf=csfRes.body.tests[0];
+
+ // Invalid collection_mode rejected
+ const badMode=await request('/bookings','POST',{
+  request_key:randomUUID(),patient_name:'Patient',phone:'9876543210',address:'Address',
+  area_id:area.id,collection_mode:'drone',collection_at:new Date(Date.now()+86400000).toISOString(),test_ids:[lft.id]
+ },2);
+ assert.equal(badMode.status,400);
+
+ // Lab-visit-only test rejected for Home Collection
+ const homeBlocked=await request('/bookings','POST',{
+  request_key:randomUUID(),patient_name:'Patient',phone:'9876543210',address:'Address',
+  area_id:area.id,collection_mode:'home',collection_at:new Date(Date.now()+86400000).toISOString(),test_ids:[csf.id]
+ },2);
+ assert.equal(homeBlocked.status,400);
+
+ // Home Collection adds INR 200 fee even if client passes total=1
+ const homeOk=await request('/bookings','POST',{
+  request_key:randomUUID(),patient_name:'Home Patient',phone:'9876543210',address:'42 Home Street',
+  area_id:area.id,collection_mode:'home',collection_at:new Date(Date.now()+86400000).toISOString(),test_ids:[lft.id],total:1,collection_fee:0
+ },2);
+ assert.equal(homeOk.status,201);
+ assert.equal(homeOk.body.collection_mode,'home');
+ assert.equal(Number(homeOk.body.collection_fee),200);
+ assert.equal(Number(homeOk.body.total),Number(lft.price)+200);
+
+ // Lab Visit sets collection_fee=0 and allows lab-visit-only tests, ignoring client total/fee tampering
+ const labOk=await request('/bookings','POST',{
+  request_key:randomUUID(),patient_name:'Lab Visit Patient',phone:'9876543210',address:'[Lab Visit] Partner Lab',
+  area_id:area.id,collection_mode:'lab',collection_at:new Date(Date.now()+86400000).toISOString(),test_ids:[lft.id,csf.id],total:99999,collection_fee:200
+ },2);
+ assert.equal(labOk.status,201);
+ assert.equal(labOk.body.collection_mode,'lab');
+ assert.equal(Number(labOk.body.collection_fee),0);
+ assert.equal(Number(labOk.body.total),Number(lft.price)+Number(csf.price));
 });

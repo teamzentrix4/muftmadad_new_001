@@ -1,11 +1,21 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { saveAdminRecord } from '@/lib/admin-save';
 import { cleanDirectoryInput } from '@/lib/directory-validation';
 import { User, MapPin, Calendar, Star, FileText, Heart, Send, CheckCircle, AlertCircle } from 'lucide-react';
 import Navbar from '@/components/Navbar';
+import FieldError from '@/components/ui/FieldError';
+import {
+    validateName,
+    validateAddress,
+    validateDob,
+    validateSelect,
+    validateMessage,
+    focusFirstInvalidField,
+    inputErrorBorder,
+} from '@/lib/form-validation';
 
 const API = process.env.NEXT_PUBLIC_API_URL;
 
@@ -22,6 +32,8 @@ const ReviewForm = () => {
     const [savedId, setSavedId] = useState(null);
     const [errorMsg, setErrorMsg] = useState('');
     const [successMsg, setSuccessMsg] = useState('');
+    const [fieldErrors, setFieldErrors] = useState({});
+    const formRef = useRef(null);
 
     // ✅ Fetch treatments dynamically from backend
     useEffect(() => {
@@ -41,20 +53,55 @@ const ReviewForm = () => {
         fetchTreatments();
     }, []);
 
+    const validateReviewField = (field, data = formData) => {
+        switch (field) {
+            case 'name':
+                return validateName(data.name, { required: true, label: 'Full Name' });
+            case 'city':
+                return validateAddress(data.city, { required: true, minLength: 2, label: 'City' });
+            case 'date':
+                return validateDob(data.date, { required: true, allowFuture: false, label: 'Date' });
+            case 'treatment':
+                return validateSelect(data.treatment, 'Treatment Type');
+            case 'rating':
+                return Number(data.rating) >= 1 && Number(data.rating) <= 5 ? '' : 'Please select a star rating.';
+            case 'description':
+                return validateMessage(data.description, { required: true, minLength: 5, maxLength: 500, label: 'Experience' });
+            default:
+                return '';
+        }
+    };
+
     const handleChange = (e) => {
         const { name, value } = e.target;
-        setFormData(prev => ({ ...prev, [name]: cleanDirectoryInput(name, value) }));
+        const cleaned = cleanDirectoryInput(name, value);
+        const next = { ...formData, [name]: cleaned };
+        setFormData(next);
+        if (fieldErrors[name]) {
+            setFieldErrors(prev => ({ ...prev, [name]: validateReviewField(name, next) }));
+        }
         if (errorMsg) setErrorMsg('');
     };
 
     const handleRatingClick = (rating) => {
         setFormData(prev => ({ ...prev, rating }));
+        setFieldErrors(prev => ({ ...prev, rating: '' }));
         if (errorMsg) setErrorMsg('');
     };
 
     const handleSubmit = async (e, createNext = false) => {
-        e.preventDefault();
+        e?.preventDefault();
         if (loading) return;
+        const errs = {};
+        for (const f of ['name', 'city', 'date', 'treatment', 'rating', 'description']) {
+            const msg = validateReviewField(f);
+            if (msg) errs[f] = msg;
+        }
+        setFieldErrors(errs);
+        if (Object.keys(errs).length > 0) {
+            focusFirstInvalidField(errs, formRef.current);
+            return;
+        }
         setLoading(true);
         setErrorMsg('');
         setSuccessMsg('');
@@ -62,13 +109,15 @@ const ReviewForm = () => {
             const record = await saveAdminRecord('/users/reviews/create', '/users/reviews', savedId, formData);
             setSavedId(record.id);
             setSuccessMsg('Review saved successfully.');
-            if (createNext) { setSavedId(null); setFormData({ name: '', description: '', treatment: '', rating: 0, city: '', date: '' }); }
+            if (createNext) { setSavedId(null); setFormData({ name: '', description: '', treatment: '', rating: 0, city: '', date: '' }); setFieldErrors({}); }
         } catch (error) {
-            setErrorMsg(
-                error.response?.data?.message ||
-                error.message ||
-                'Failed to submit review. Please check if the server is running.'
-            );
+            const msg = error.response?.data?.message || error.message || 'Failed to submit review. Please check if the server is running.';
+            if (error.response?.data?.field) {
+                const fld = error.response.data.field;
+                setFieldErrors(prev => ({ ...prev, [fld]: msg }));
+                focusFirstInvalidField({ [fld]: msg }, formRef.current);
+            }
+            setErrorMsg(msg);
         } finally {
             setLoading(false);
         }
@@ -77,12 +126,10 @@ const ReviewForm = () => {
     const handleClearForm = () => {
         setSavedId(null);
         setFormData({ name: '', description: '', treatment: '', rating: 0, city: '', date: '' });
+        setFieldErrors({});
         setErrorMsg('');
         setSuccessMsg('');
     };
-
-    const isFormValid = formData.name && formData.description && formData.treatment &&
-        formData.rating > 0 && formData.city && formData.date;
 
     if (submitted) {
         return (
@@ -128,7 +175,7 @@ const ReviewForm = () => {
             <div className="max-w-4xl mx-auto px-4">
                 <div className="bg-white rounded-3xl shadow-2xl overflow-hidden">
                     <div className="h-3 bg-orange-400"></div>
-                    <form onSubmit={handleSubmit} className="p-8 md:p-12">
+                    <form ref={formRef} noValidate onSubmit={handleSubmit} className="p-8 md:p-12">
 
                         {errorMsg && (
                             <div className="mb-6 bg-red-50 border-l-4 border-red-500 p-4 rounded-r-xl flex items-start gap-3">
@@ -159,9 +206,11 @@ const ReviewForm = () => {
                                 <div className="relative">
                                     <User className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
                                     <input type="text" name="name" value={formData.name} onChange={handleChange}
+                                        onBlur={() => setFieldErrors(p => ({ ...p, name: validateReviewField('name') }))}
                                         placeholder="Enter your full name" required maxLength={255}
-                                        className="w-full pl-12 pr-4 py-4 bg-gray-50 border-2 border-gray-200 rounded-xl focus:outline-none focus:border-blue-400 focus:bg-white transition-all text-gray-800" />
+                                        className={inputErrorBorder(fieldErrors.name, 'w-full pl-12 pr-4 py-4 bg-gray-50 border-2 border-gray-200 rounded-xl focus:outline-none focus:border-blue-400 focus:bg-white transition-all text-gray-800')} />
                                 </div>
+                                <FieldError error={fieldErrors.name} />
                             </div>
 
                             {/* City */}
@@ -172,9 +221,11 @@ const ReviewForm = () => {
                                 <div className="relative">
                                     <MapPin className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
                                     <input type="text" name="city" value={formData.city} onChange={handleChange}
+                                        onBlur={() => setFieldErrors(p => ({ ...p, city: validateReviewField('city') }))}
                                         placeholder="Enter your city" required maxLength={200}
-                                        className="w-full pl-12 pr-4 py-4 bg-gray-50 border-2 border-gray-200 rounded-xl focus:outline-none focus:border-blue-400 focus:bg-white transition-all text-gray-800" />
+                                        className={inputErrorBorder(fieldErrors.city, 'w-full pl-12 pr-4 py-4 bg-gray-50 border-2 border-gray-200 rounded-xl focus:outline-none focus:border-blue-400 focus:bg-white transition-all text-gray-800')} />
                                 </div>
+                                <FieldError error={fieldErrors.city} />
                             </div>
 
                             {/* Date */}
@@ -185,9 +236,11 @@ const ReviewForm = () => {
                                 <div className="relative">
                                     <Calendar className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
                                     <input type="date" name="date" value={formData.date} onChange={handleChange}
+                                        onBlur={() => setFieldErrors(p => ({ ...p, date: validateReviewField('date') }))}
                                         required max={new Date().toISOString().split('T')[0]}
-                                        className="w-full pl-12 pr-4 py-4 bg-gray-50 border-2 border-gray-200 rounded-xl focus:outline-none focus:border-blue-400 focus:bg-white transition-all text-gray-800" />
+                                        className={inputErrorBorder(fieldErrors.date, 'w-full pl-12 pr-4 py-4 bg-gray-50 border-2 border-gray-200 rounded-xl focus:outline-none focus:border-blue-400 focus:bg-white transition-all text-gray-800')} />
                                 </div>
+                                <FieldError error={fieldErrors.date} />
                             </div>
 
                             {/* Treatment — ✅ Dynamic from backend */}
@@ -198,8 +251,9 @@ const ReviewForm = () => {
                                 <div className="relative">
                                     <Heart className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
                                     <select name="treatment" value={formData.treatment} onChange={handleChange}
+                                        onBlur={() => setFieldErrors(p => ({ ...p, treatment: validateReviewField('treatment') }))}
                                         required
-                                        className="w-full pl-12 pr-4 py-4 bg-gray-50 border-2 border-gray-200 rounded-xl focus:outline-none focus:border-blue-400 focus:bg-white transition-all text-gray-800 appearance-none cursor-pointer">
+                                        className={inputErrorBorder(fieldErrors.treatment, 'w-full pl-12 pr-4 py-4 bg-gray-50 border-2 border-gray-200 rounded-xl focus:outline-none focus:border-blue-400 focus:bg-white transition-all text-gray-800 appearance-none cursor-pointer')}>
                                         <option value="">Select treatment type</option>
                                         {treatments.map(t => (
                                             <option key={t} value={t}>{t}</option>
@@ -211,6 +265,7 @@ const ReviewForm = () => {
                                         </svg>
                                     </div>
                                 </div>
+                                <FieldError error={fieldErrors.treatment} />
                             </div>
 
                             {/* Rating */}
@@ -218,7 +273,7 @@ const ReviewForm = () => {
                                 <label className="block text-sm font-bold text-gray-700 mb-2">
                                     Your Rating <span className="text-orange-500">*</span>
                                 </label>
-                                <div className="bg-gray-50 border-2 border-gray-200 rounded-xl p-6">
+                                <div data-field="rating" className={`bg-gray-50 border-2 ${fieldErrors.rating ? 'border-red-500' : 'border-gray-200'} rounded-xl p-6`}>
                                     <div className="flex items-center justify-center gap-2">
                                         {[1, 2, 3, 4, 5].map((star) => (
                                             <button key={star} type="button"
@@ -240,6 +295,7 @@ const ReviewForm = () => {
                                         </p>
                                     )}
                                 </div>
+                                <FieldError error={fieldErrors.rating} />
                             </div>
 
                             {/* Description */}
@@ -250,19 +306,21 @@ const ReviewForm = () => {
                                 <div className="relative">
                                     <FileText className="absolute left-4 top-4 w-5 h-5 text-gray-400" />
                                     <textarea name="description" value={formData.description} onChange={handleChange}
+                                        onBlur={() => setFieldErrors(p => ({ ...p, description: validateReviewField('description') }))}
                                         placeholder="Share your experience with MuftMadad. How did the treatment help you?"
                                         rows="6" required maxLength={500}
-                                        className="w-full pl-12 pr-4 py-4 bg-gray-50 border-2 border-gray-200 rounded-xl focus:outline-none focus:border-blue-400 focus:bg-white transition-all resize-none text-gray-800" />
+                                        className={inputErrorBorder(fieldErrors.description, 'w-full pl-12 pr-4 py-4 bg-gray-50 border-2 border-gray-200 rounded-xl focus:outline-none focus:border-blue-400 focus:bg-white transition-all resize-none text-gray-800')} />
                                 </div>
+                                <FieldError error={fieldErrors.description} />
                                 <p className="text-sm text-gray-500 mt-2">{formData.description.length} / 500 characters</p>
                             </div>
                         </div>
 
                         {/* Buttons */}
                         <div className="mt-8 flex flex-col sm:flex-row gap-4">
-                            <button type="submit" disabled={!isFormValid || loading}
+                            <button type="submit" disabled={loading}
                                 className={`flex-1 py-4 px-8 rounded-xl font-bold text-lg shadow-lg transition-all duration-300 flex items-center justify-center gap-2 ${
-                                    isFormValid && !loading
+                                    !loading
                                         ? 'bg-blue-500 text-white hover:bg-blue-600 hover:shadow-xl transform hover:-translate-y-1'
                                         : 'bg-gray-300 text-gray-500 cursor-not-allowed'
                                 }`}>
@@ -272,7 +330,7 @@ const ReviewForm = () => {
                                     <><Send className="w-5 h-5" />Save</>
                                 )}
                             </button>
-                            <button type="button" disabled={!isFormValid || loading} onClick={e => handleSubmit(e, true)} className="px-5 py-3 bg-emerald-600 text-white rounded-lg font-semibold disabled:opacity-50">Save &amp; Create Next</button>
+                            <button type="button" disabled={loading} onClick={e => handleSubmit(e, true)} className="px-5 py-3 bg-emerald-600 text-white rounded-lg font-semibold disabled:opacity-50">Save &amp; Create Next</button>
                             <button type="button" onClick={handleClearForm} disabled={loading}
                                 className="px-8 py-4 bg-orange-100 text-orange-700 rounded-xl font-bold text-lg hover:bg-orange-200 transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed">
                                 Clear Form

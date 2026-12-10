@@ -1,14 +1,25 @@
 "use client";
 
 import { useState, useId } from 'react';
-import { Building2, FlaskConical, Users, ChevronDown, Shield, UserCheck, Trash2 } from 'lucide-react';
+import { Building2, FlaskConical, Users, UsersRound, ChevronDown, Shield, UserCheck, Trash2 } from 'lucide-react';
 import { labTabs } from '@/lib/lab-api';
+import { getFamilyNavFlat } from '@/components/family/familyNavigation';
 
 export default function DashboardNavigation({ hospitalNav, activePage, onNavigate, staffNav }) {
   const isRecycleBin = activePage === 'recycle-bin';
+  const isFamilyPage = activePage.startsWith('family-');
   const isStaffPage = activePage === 'list-staff' || activePage === 'list-accounts' || activePage.startsWith('staff-');
-  const current = activePage.startsWith('lab-') ? 'lab' : (isStaffPage ? 'staff' : (isRecycleBin ? 'recycle-bin' : 'hospital'));
+  const current = activePage.startsWith('lab-')
+    ? 'lab'
+    : isFamilyPage
+      ? 'family'
+      : isStaffPage
+        ? 'staff'
+        : isRecycleBin
+          ? 'recycle-bin'
+          : 'hospital';
   const [expanded, setExpanded] = useState(current);
+  const [collapsedFamilySections, setCollapsedFamilySections] = useState({});
   const [previousPage, setPreviousPage] = useState(activePage);
   const id = useId();
 
@@ -22,11 +33,21 @@ export default function DashboardNavigation({ hospitalNav, activePage, onNavigat
     { key: 'list-accounts', label: 'All Registered Accounts', icon: <UserCheck className="h-4 w-4 text-blue-600" /> },
   ];
 
+  const familyNav = getFamilyNavFlat();
+
   const groups = [
     { key: 'hospital', name: 'Hospital Dashboard', Icon: Building2, items: hospitalNav, home: 'dashboard' },
     { key: 'lab', name: 'Lab Dashboard', Icon: FlaskConical, items: labTabs.map(([key, label]) => ({ key: `lab-${key}`, label })), home: 'lab-overview' },
     { key: 'staff', name: 'Staff & Accounts', Icon: Users, items: staffNav || defaultStaffNav, home: 'list-staff' },
+    { key: 'family', name: 'Family Portal', Icon: UsersRound, items: familyNav, home: 'family-overview' },
   ];
+
+  const toggleFamilySection = (sectionId) => {
+    setCollapsedFamilySections((prev) => ({
+      ...prev,
+      [sectionId]: !prev[sectionId],
+    }));
+  };
 
   return (
     <nav className="space-y-3" aria-label="Dashboard modules">
@@ -54,12 +75,34 @@ export default function DashboardNavigation({ hospitalNav, activePage, onNavigat
             <ChevronDown className={`h-4 w-4 transition-transform ${expanded === key ? 'rotate-180' : ''}`} />
           </button>
           <div id={`${id}-${key}`} hidden={expanded !== key} className="mt-2 space-y-1 border-l-2 border-slate-200 pl-2">
-            {items.map((item, index) =>
-              item.divider ? (
-                <p key={index} className="px-3 pt-4 pb-1 text-[10px] font-bold tracking-widest text-slate-400 uppercase">
-                  {item.label}
-                </p>
-              ) : (
+            {items.map((item, index) => {
+              if (item.divider) {
+                if (key === 'family' && item.sectionId) {
+                  const isCollapsed = !!collapsedFamilySections[item.sectionId];
+                  return (
+                    <button
+                      key={`div-${item.sectionId}`}
+                      type="button"
+                      onClick={() => toggleFamilySection(item.sectionId)}
+                      className="w-full flex items-center justify-between px-3 pt-3 pb-1 text-[10px] font-bold tracking-widest text-slate-400 uppercase hover:text-blue-600 transition-colors"
+                    >
+                      <span>{item.label}</span>
+                      <ChevronDown className={`h-3 w-3 transition-transform ${isCollapsed ? '-rotate-90' : ''}`} />
+                    </button>
+                  );
+                }
+                return (
+                  <p key={index} className="px-3 pt-4 pb-1 text-[10px] font-bold tracking-widest text-slate-400 uppercase">
+                    {item.label}
+                  </p>
+                );
+              }
+
+              if (key === 'family' && item.sectionId && collapsedFamilySections[item.sectionId]) {
+                return null;
+              }
+
+              return (
                 <button
                   key={item.key}
                   type="button"
@@ -72,10 +115,10 @@ export default function DashboardNavigation({ hospitalNav, activePage, onNavigat
                   }`}
                 >
                   {item.icon}
-                  <span>{item.label}</span>
+                  <span className="truncate">{item.label}</span>
                 </button>
-              )
-            )}
+              );
+            })}
           </div>
         </section>
       ))}

@@ -1,5 +1,6 @@
 const pool = require('../config/db');
 const recycleBinService = require('../services/recycleBin.service');
+const { validatePersonName, validateMobileNumber } = require('../utils/validation');
 
 // 1. Get all registered accounts with stats and optional role/search filter
 exports.getAllAccountsController = async (req, res) => {
@@ -111,6 +112,11 @@ exports.updateAccountController = async (req, res) => {
         const { id } = req.params;
         const { name, phone, role, post, department, status } = req.body;
 
+        const cleanName = name !== undefined ? validatePersonName(name, { required: true, label: 'Name', field: 'name' }) : undefined;
+        const cleanPhone = (phone !== undefined && String(phone).trim() !== '')
+            ? validateMobileNumber(String(phone), { required: false, allowInternational: true, field: 'phone' })
+            : phone;
+
         const check = await pool.query('SELECT id, name, email, phone FROM users WHERE id = $1', [id]);
         if (check.rows.length === 0) {
             return res.status(404).json({ success: false, message: 'User not found' });
@@ -128,7 +134,7 @@ exports.updateAccountController = async (req, res) => {
                  updated_at = NOW()
              WHERE id = $7
              RETURNING id, name, email, phone, role, post, department, status, updated_at`,
-            [name, phone, role, post, department, status, id]
+            [cleanName, cleanPhone, role, post, department, status, id]
         );
 
         // If role is set to staff, ensure present in staff_members
@@ -145,9 +151,9 @@ exports.updateAccountController = async (req, res) => {
                      updated_at = NOW()`,
                 [
                     id, 
-                    name || user.name, 
+                    cleanName || user.name, 
                     user.email, 
-                    phone || user.phone, 
+                    cleanPhone || user.phone, 
                     post || '-', 
                     department || '-', 
                     status || 'pending'
@@ -165,7 +171,11 @@ exports.updateAccountController = async (req, res) => {
         });
     } catch (error) {
         console.error('Error updating account:', error);
-        res.status(500).json({ success: false, message: error.message || 'Failed to update account' });
+        res.status(error.statusCode || error.status || 500).json({
+            success: false,
+            message: error.message || 'Failed to update account',
+            ...(error.field ? { field: error.field } : {}),
+        });
     }
 };
 

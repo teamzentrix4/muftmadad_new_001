@@ -1,9 +1,16 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import axios from 'axios';
+import {
+  validateMobile,
+  validateEmail,
+  validatePassword,
+  sanitizePhoneInput,
+  focusFirstInvalidField,
+} from '@/lib/form-validation';
 
 export default function LoginPage() {
   const [loginMethod, setLoginMethod] = useState('phone'); // 'phone' | 'email'
@@ -17,66 +24,47 @@ export default function LoginPage() {
   const [identifierError, setIdentifierError] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const router = useRouter();
-
-  const validateEmail = (v) => {
-    const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-    return emailRegex.test((v || '').trim());
-  };
-
-  const validatePassword = (v) => v.length >= 6;
+  const formRef = useRef(null);
 
   const handlePhoneChange = (e) => {
-    // Only accept digits, max 10 digits
-    const digits = e.target.value.replace(/\D/g, '').slice(0, 10);
+    const digits = sanitizePhoneInput(e.target.value, { allowInternational: false });
     setPhone(digits);
     setError('');
-
-    if (digits.length > 0 && !/^[6-9]/.test(digits)) {
-      setIdentifierError('Invalid number: Mobile number must start with 6, 7, 8, or 9');
-    } else {
-      setIdentifierError('');
+    if (identifierError) {
+      setIdentifierError(validateMobile(digits, { required: true }));
     }
   };
 
   const handleEmailChange = (e) => {
-    setEmail(e.target.value);
-    setIdentifierError('');
+    const val = e.target.value;
+    setEmail(val);
     setError('');
+    if (identifierError) {
+      setIdentifierError(validateEmail(val, { required: true }));
+    }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError(''); setSuccess(''); setIdentifierError(''); setPasswordError('');
 
-    let hasError = false;
+    const idErr = loginMethod === 'phone'
+      ? validateMobile(phone, { required: true })
+      : validateEmail(email, { required: true });
+    const pwErr = validatePassword(password, { required: true, requireComplexity: false });
 
-    if (loginMethod === 'phone') {
-      if (!phone) {
-        setIdentifierError('Please enter your 10-digit mobile number');
-        hasError = true;
-      } else if (!/^[6-9]/.test(phone)) {
-        setIdentifierError('Invalid number: Mobile number must start with 6, 7, 8, or 9');
-        hasError = true;
-      } else if (phone.length !== 10) {
-        setIdentifierError('Mobile number must be exactly 10 digits');
-        hasError = true;
-      }
-    } else {
-      if (!email.trim()) {
-        setIdentifierError('Please enter your email address');
-        hasError = true;
-      } else if (!validateEmail(email)) {
-        setIdentifierError('Please enter a valid email format (e.g. name@example.com)');
-        hasError = true;
-      }
+    if (idErr || pwErr) {
+      setIdentifierError(idErr);
+      setPasswordError(pwErr);
+      focusFirstInvalidField(
+        {
+          ...(loginMethod === 'phone' ? { phone: idErr } : { email: idErr }),
+          password: pwErr,
+        },
+        formRef.current
+      );
+      return;
     }
-
-    if (!validatePassword(password)) {
-      setPasswordError('Password must be at least 6 characters');
-      hasError = true;
-    }
-
-    if (hasError) return;
 
     const identifierVal = loginMethod === 'phone' ? phone : email.trim().toLowerCase();
 
@@ -110,7 +98,16 @@ export default function LoginPage() {
 
     } catch (err) {
       if (err.response) {
-        setError(err.response.data?.message || 'Invalid mobile number or password');
+        const msg = err.response.data?.message || 'Invalid mobile number or password';
+        const fld = err.response.data?.field;
+        if (fld === 'password') {
+          setPasswordError(msg);
+          focusFirstInvalidField({ password: msg }, formRef.current);
+        } else if (fld === 'identifier' || fld === 'phone' || fld === 'email') {
+          setIdentifierError(msg);
+          focusFirstInvalidField({ [loginMethod]: msg }, formRef.current);
+        }
+        setError(msg);
       } else if (err.request) {
         setError('Cannot connect to the server. Please check your connection and try again.');
       } else {
@@ -614,7 +611,7 @@ export default function LoginPage() {
           <div className="lp-card">
             <div className="lp-rule"><div className="lp-rule-dot" /></div>
 
-            <form onSubmit={handleSubmit}>
+            <form ref={formRef} onSubmit={handleSubmit} noValidate>
               {/* Alerts */}
               {success && (
                 <div className="lp-alert lp-alert-success">
@@ -666,17 +663,14 @@ export default function LoginPage() {
                       <span>+91</span>
                     </div>
                     <input
+                      name="phone"
                       type="tel"
                       inputMode="numeric"
                       maxLength={10}
                       required
                       value={phone}
                       onChange={handlePhoneChange}
-                      onBlur={() => {
-                        if (phone && (!/^[6-9]/.test(phone) || phone.length !== 10)) {
-                          setIdentifierError(!/^[6-9]/.test(phone) ? 'Invalid Number: Fill the valid number' : 'Mobile number must be exactly 10 digits');
-                        }
-                      }}
+                      onBlur={() => setIdentifierError(validateMobile(phone, { required: true }))}
                       placeholder="9876543210"
                       className="lp-phone-input"
                     />
@@ -702,15 +696,12 @@ export default function LoginPage() {
                       </svg>
                     </span>
                     <input
+                      name="email"
                       type="email"
                       required
                       value={email}
                       onChange={handleEmailChange}
-                      onBlur={() => {
-                        if (email && !validateEmail(email)) {
-                          setIdentifierError('Please enter a valid email format (e.g. name@example.com)');
-                        }
-                      }}
+                      onBlur={() => setIdentifierError(validateEmail(email, { required: true }))}
                       placeholder="name@example.com"
                       className={`lp-input${identifierError ? ' error' : ''}`}
                     />
@@ -740,11 +731,17 @@ export default function LoginPage() {
                     </svg>
                   </span>
                   <input
+                    name="password"
                     type={showPassword ? 'text' : 'password'}
                     required
                     value={password}
-                    onChange={e => { setPassword(e.target.value); setPasswordError(''); setError(''); }}
-                    onBlur={() => setPasswordError(password && !validatePassword(password) ? 'Password must be at least 6 characters' : '')}
+                    onChange={e => {
+                      const val = e.target.value;
+                      setPassword(val);
+                      if (passwordError) setPasswordError(validatePassword(val, { required: true, requireComplexity: false }));
+                      setError('');
+                    }}
+                    onBlur={() => setPasswordError(validatePassword(password, { required: true, requireComplexity: false }))}
                     placeholder="Enter your registered password"
                     className={`lp-input${passwordError ? ' error' : ''}`}
                   />

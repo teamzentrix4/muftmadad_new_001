@@ -4,6 +4,17 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, Check, CheckCircle2, CalendarDays, MapPin, Search, ShieldCheck, Stethoscope, HeartHandshake, IndianRupee, Clock3, ArrowLeft } from 'lucide-react';
 import { careApi, money, when, label, primary, secondary, input, card } from '@/lib/care-api';
+import FieldError from '@/components/ui/FieldError';
+import {
+  validateName,
+  validateMobile,
+  validateMessage,
+  validateSelect,
+  validateNumber,
+  sanitizePhoneInput,
+  focusFirstInvalidField,
+  inputErrorBorder,
+} from '@/lib/form-validation';
 
 const steps = ['Your requirement', 'Find a doctor', 'Compare costs', 'Book & get guidance', 'Treatment & support'];
 const emptyCatalog = { specialities: [], treatments: [], hospitals: [] };
@@ -22,9 +33,11 @@ export default function CareJourney() {
   const [bookings, setBookings] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [formErrors, setFormErrors] = useState({});
   const [notice, setNotice] = useState('');
   const [needsLogin, setNeedsLogin] = useState(false);
   const requestKey = useRef(null);
+  const bookingFormRef = useRef(null);
 
   useEffect(() => {
     const c = new AbortController();
@@ -71,12 +84,46 @@ export default function CareJourney() {
     setSelectedPackage(p); setSlots(result); setForm(f => ({ ...f, slot_id: '', requirement: f.requirement || query.q }));
     requestKey.current = crypto.randomUUID(); setStep(3);
   });
+  const validateCareField = (field, data = form) => {
+    switch (field) {
+      case 'patient_name':
+        return validateName(data.patient_name, { required: true, label: 'Patient name' });
+      case 'patient_phone':
+        return validateMobile(data.patient_phone, { required: true, allowInternational: true, label: 'Contact phone' });
+      case 'requirement':
+        return validateMessage(data.requirement, { required: true, minLength: 3, maxLength: 2000, label: 'Requirement' });
+      case 'slot_id':
+        return validateSelect(data.slot_id, 'Appointment slot');
+      default:
+        return '';
+    }
+  };
   const submitBooking = e => {
     e.preventDefault();
+    const errs = {
+      patient_name: validateCareField('patient_name'),
+      patient_phone: validateCareField('patient_phone'),
+      requirement: validateCareField('requirement'),
+      slot_id: validateCareField('slot_id'),
+    };
+    const filtered = Object.fromEntries(Object.entries(errs).filter(([, v]) => Boolean(v)));
+    setFormErrors(filtered);
+    if (Object.keys(filtered).length > 0) {
+      focusFirstInvalidField(filtered, bookingFormRef.current);
+      return;
+    }
     run(async () => {
-      const confirmed = await careApi('/appointments', { method: 'POST', body: { ...form, package_id: selectedPackage?.id || null, request_key: requestKey.current } });
-      setStep(4); setNotice(`Appointment confirmed. Booking reference: ${confirmed.id.slice(0, 8)}. Your booking is saved.`);
-      try { setBookings(await careApi('/appointments')); } catch { setError('Your appointment is saved, but its details could not load. Press Refresh to view it.'); }
+      try {
+        const confirmed = await careApi('/appointments', { method: 'POST', body: { ...form, package_id: selectedPackage?.id || null, request_key: requestKey.current } });
+        setStep(4); setNotice(`Appointment confirmed. Booking reference: ${confirmed.id.slice(0, 8)}. Your booking is saved.`);
+        try { setBookings(await careApi('/appointments')); } catch { setError('Your appointment is saved, but its details could not load. Press Refresh to view it.'); }
+      } catch (err) {
+        if (err.field) {
+          setFormErrors(prev => ({ ...prev, [err.field]: err.message }));
+          focusFirstInvalidField({ [err.field]: err.message }, bookingFormRef.current);
+        }
+        throw err;
+      }
     });
   };
   const myBookings = () => run(async () => { setStep(4); setBookings(await careApi('/appointments')); });
@@ -139,10 +186,81 @@ export default function CareJourney() {
       </section>}
 
       {step === 3 && <div className="grid gap-6 lg:grid-cols-3">
-        <form onSubmit={submitBooking} className={`${card} lg:col-span-2`}><h2 className="text-2xl font-bold">Book & get guidance</h2><p className="mt-2 text-sm text-slate-500">Book for yourself or a family member. A login is required to keep your care details private.</p>
-          <div className="mt-6 grid gap-4 sm:grid-cols-2"><Field label="Patient name"><input required maxLength={100} className={input} value={form.patient_name} onChange={e => setForm({ ...form, patient_name: e.target.value })} /></Field><Field label="Contact phone"><input required type="tel" maxLength={20} className={input} value={form.patient_phone} onChange={e => setForm({ ...form, patient_phone: e.target.value })} /></Field></div>
-          <div className="mt-4"><Field label="Your requirement"><textarea required maxLength={2000} rows={3} className={input} value={form.requirement} onChange={e => setForm({ ...form, requirement: e.target.value })} /></Field></div>
-          <div className="mt-4"><Field label="Available appointment"><select required className={input} value={form.slot_id} onChange={e => setForm({ ...form, slot_id: e.target.value })}><option value="">Choose date, time and hospital</option>{slots.map(s => <option key={s.id} value={s.id}>{when(s.starts_at)} — {s.hospital_name} ({s.remaining} available)</option>)}</select></Field></div>
+        <form ref={bookingFormRef} noValidate onSubmit={submitBooking} className={`${card} lg:col-span-2`}><h2 className="text-2xl font-bold">Book & get guidance</h2><p className="mt-2 text-sm text-slate-500">Book for yourself or a family member. A login is required to keep your care details private.</p>
+          <div className="mt-6 grid gap-4 sm:grid-cols-2">
+            <Field label="Patient name *">
+              <input
+                name="patient_name"
+                required
+                maxLength={100}
+                className={inputErrorBorder(formErrors.patient_name, input)}
+                value={form.patient_name}
+                onChange={e => {
+                  const next = { ...form, patient_name: e.target.value };
+                  setForm(next);
+                  if (formErrors.patient_name) setFormErrors(p => ({ ...p, patient_name: validateCareField('patient_name', next) }));
+                }}
+                onBlur={() => setFormErrors(p => ({ ...p, patient_name: validateCareField('patient_name') }))}
+              />
+              <FieldError error={formErrors.patient_name} />
+            </Field>
+            <Field label="Contact phone *">
+              <input
+                name="patient_phone"
+                required
+                type="tel"
+                inputMode="tel"
+                maxLength={20}
+                className={inputErrorBorder(formErrors.patient_phone, input)}
+                value={form.patient_phone}
+                onChange={e => {
+                  const next = { ...form, patient_phone: sanitizePhoneInput(e.target.value, { allowInternational: true }) };
+                  setForm(next);
+                  if (formErrors.patient_phone) setFormErrors(p => ({ ...p, patient_phone: validateCareField('patient_phone', next) }));
+                }}
+                onBlur={() => setFormErrors(p => ({ ...p, patient_phone: validateCareField('patient_phone') }))}
+              />
+              <FieldError error={formErrors.patient_phone} />
+            </Field>
+          </div>
+          <div className="mt-4">
+            <Field label="Your requirement *">
+              <textarea
+                name="requirement"
+                required
+                maxLength={2000}
+                rows={3}
+                className={inputErrorBorder(formErrors.requirement, input)}
+                value={form.requirement}
+                onChange={e => {
+                  const next = { ...form, requirement: e.target.value };
+                  setForm(next);
+                  if (formErrors.requirement) setFormErrors(p => ({ ...p, requirement: validateCareField('requirement', next) }));
+                }}
+                onBlur={() => setFormErrors(p => ({ ...p, requirement: validateCareField('requirement') }))}
+              />
+              <FieldError error={formErrors.requirement} />
+            </Field>
+          </div>
+          <div className="mt-4">
+            <Field label="Available appointment *">
+              <select
+                name="slot_id"
+                required
+                className={inputErrorBorder(formErrors.slot_id, input)}
+                value={form.slot_id}
+                onChange={e => {
+                  const next = { ...form, slot_id: e.target.value };
+                  setForm(next);
+                  setFormErrors(p => ({ ...p, slot_id: validateCareField('slot_id', next) }));
+                }}
+              >
+                <option value="">Choose date, time and hospital</option>
+                {slots.map(s => <option key={s.id} value={s.id}>{when(s.starts_at)} — {s.hospital_name} ({s.remaining} available)</option>)}
+              </select>
+              <FieldError error={formErrors.slot_id} />
+            </Field>
+          </div>
           {!slots.length && <p className="mt-3 text-sm text-amber-700">No bookable slots are published. Choose another doctor or ask the hospital to publish availability.</p>}
           <button className={`${primary} mt-6`} disabled={busy || !slots.length}>{busy ? 'Confirming…' : 'Confirm appointment'} <CalendarDays size={16} /></button>
         </form>
@@ -167,12 +285,57 @@ function PatientBooking({ booking: a, action, busy }) {
   const [reschedule, setReschedule] = useState(false);
   const [available, setAvailable] = useState([]);
   const [nextSlot, setNextSlot] = useState('');
+  const [slotError, setSlotError] = useState('');
+  const [helpErrors, setHelpErrors] = useState({});
+  const helpFormRef = useRef(null);
   return <article className={card}>
     <div className="flex flex-wrap justify-between gap-4"><div><p className="text-xs font-semibold uppercase tracking-wide text-blue-600">Booking {a.id.slice(0,8)}</p><h3 className="mt-1 text-xl font-bold">{a.doctor_name}</h3><p className="mt-1 text-sm text-slate-500">{a.hospital_name} · {when(a.starts_at)}</p><p className="mt-1 text-sm">Patient: {a.patient_name}</p></div><span className="h-fit rounded-full bg-blue-50 px-4 py-2 text-xs font-semibold text-blue-700">{label(a.status)}</span></div>
     <div className="mt-5 grid gap-5 md:grid-cols-2"><div><h4 className="text-sm font-bold">Care updates</h4><ol className="mt-3 space-y-3">{a.events.map(e => <li key={e.id} className="border-l-2 border-emerald-200 pl-3 text-sm"><strong>{label(e.status)}</strong><p className="text-slate-600">{e.note}</p><p className="mt-1 text-xs text-slate-400">{when(e.created_at)}</p></li>)}</ol></div><div><h4 className="text-sm font-bold">Follow-up support</h4>{!a.followups.length && <p className="mt-2 text-sm text-slate-500">Your care team will publish follow-up guidance here.</p>}{a.followups.map(f => <div key={f.id} className="mt-2 rounded-xl bg-slate-50 p-3 text-sm"><p className="font-semibold">{when(f.due_at)} · {f.completed_at ? 'Completed' : 'Scheduled'}</p><p className="mt-1 text-slate-600">{f.note}</p></div>)}{a.price_snapshot?.title && <div className="mt-4 rounded-xl bg-blue-50 p-3 text-sm"><p className="font-semibold">{a.price_snapshot.title}</p><p>{money(a.price_snapshot.min_price)} – {money(a.price_snapshot.max_price)} estimated</p></div>}</div></div>
     {a.assistance && <div className="mt-5 rounded-xl bg-emerald-50 p-4 text-sm"><strong>Financial assistance: {label(a.assistance.status)}</strong><p className="mt-1">Requested: {money(a.assistance.requested_amount)}</p>{a.assistance.decision_note && <p className="mt-1">{a.assistance.decision_note}</p>}<p className="mt-2 text-xs">Approval records eligibility; it does not indicate that money has been paid.</p></div>}
     <div className="mt-5 flex flex-wrap gap-2">{!['cancelled','no_show'].includes(a.status) && (!a.assistance || ['submitted','needs_information'].includes(a.assistance.status)) && <button className={secondary} onClick={() => setHelp(!help)}><HeartHandshake size={16} /> {a.assistance ? 'Update assistance request' : 'Request financial help'}</button>}{a.status === 'confirmed' && <><button disabled={busy} className={secondary} onClick={() => action(async () => { setAvailable((await careApi(`/slots?doctor=${a.doctor_id}&hospital=${a.hospital_id}`)).filter(s => s.id !== a.slot_id)); setReschedule(true); })}>Reschedule</button><button disabled={busy} className={secondary} onClick={() => { if(window.confirm('Cancel this appointment?')) action(() => careApi(`/appointments/${a.id}/cancel`, { method: 'POST' })); }}>Cancel appointment</button></>}</div>
-    {reschedule && a.status === 'confirmed' && <form className="mt-4 flex flex-wrap items-end gap-3 rounded-xl bg-blue-50 p-4" onSubmit={e => { e.preventDefault(); action(async () => { await careApi(`/appointments/${a.id}/reschedule`, { method: 'POST', body: { slot_id: nextSlot } }); setReschedule(false); setNextSlot(''); }); }}><Field label="New time with the same doctor and hospital"><select required className={input} value={nextSlot} onChange={e => setNextSlot(e.target.value)}><option value="">Select another time</option>{available.map(s => <option key={s.id} value={s.id}>{when(s.starts_at)}</option>)}</select></Field><button className={primary} disabled={busy || !available.length}>Confirm new time</button>{!available.length && <p className="text-sm text-slate-500">No alternative slots have been published.</p>}</form>}
-    {help && <form className="mt-4 grid gap-3 rounded-xl border border-emerald-100 bg-emerald-50/40 p-4" onSubmit={e => { e.preventDefault(); action(async () => { await careApi(`/appointments/${a.id}/assistance`, { method: 'POST', body: { reason, requested_amount: amount } }); setHelp(false); }); }}><Field label="Amount requested (₹)"><input required min="1" max="9999999999" type="number" className={input} value={amount} onChange={e => setAmount(e.target.value)} /></Field><Field label="Tell us what support you need"><textarea required maxLength={2000} className={input} value={reason} onChange={e => setReason(e.target.value)} /></Field><button className={`${primary} justify-self-start`} disabled={busy}>Submit for review</button></form>}
+    {reschedule && a.status === 'confirmed' && <form noValidate className="mt-4 flex flex-wrap items-end gap-3 rounded-xl bg-blue-50 p-4" onSubmit={e => {
+      e.preventDefault();
+      const err = validateSelect(nextSlot, 'Appointment time');
+      if (err) { setSlotError(err); return; }
+      setSlotError('');
+      action(async () => { await careApi(`/appointments/${a.id}/reschedule`, { method: 'POST', body: { slot_id: nextSlot } }); setReschedule(false); setNextSlot(''); });
+    }}>
+      <Field label="New time with the same doctor and hospital">
+        <select name="nextSlot" required className={inputErrorBorder(slotError, input)} value={nextSlot} onChange={e => { setNextSlot(e.target.value); setSlotError(validateSelect(e.target.value, 'Appointment time')); }}>
+          <option value="">Select another time</option>
+          {available.map(s => <option key={s.id} value={s.id}>{when(s.starts_at)}</option>)}
+        </select>
+        <FieldError error={slotError} />
+      </Field>
+      <button className={primary} disabled={busy || !available.length}>Confirm new time</button>
+      {!available.length && <p className="text-sm text-slate-500">No alternative slots have been published.</p>}
+    </form>}
+    {help && <form ref={helpFormRef} noValidate className="mt-4 grid gap-3 rounded-xl border border-emerald-100 bg-emerald-50/40 p-4" onSubmit={e => {
+      e.preventDefault();
+      const errs = {
+        amount: validateNumber(amount, { required: true, min: 1, max: 9999999999, label: 'Amount requested' }),
+        reason: validateMessage(reason, { required: true, minLength: 5, maxLength: 2000, label: 'Support details' }),
+      };
+      const filtered = Object.fromEntries(Object.entries(errs).filter(([, v]) => Boolean(v)));
+      setHelpErrors(filtered);
+      if (Object.keys(filtered).length > 0) { focusFirstInvalidField(filtered, helpFormRef.current); return; }
+      action(async () => { await careApi(`/appointments/${a.id}/assistance`, { method: 'POST', body: { reason: reason.trim(), requested_amount: amount } }); setHelp(false); });
+    }}>
+      <Field label="Amount requested (₹) *">
+        <input name="amount" required min="1" max="9999999999" type="number" className={inputErrorBorder(helpErrors.amount, input)} value={amount} onChange={e => {
+          setAmount(e.target.value);
+          if (helpErrors.amount) setHelpErrors(p => ({ ...p, amount: validateNumber(e.target.value, { required: true, min: 1, max: 9999999999, label: 'Amount requested' }) }));
+        }} />
+        <FieldError error={helpErrors.amount} />
+      </Field>
+      <Field label="Tell us what support you need *">
+        <textarea name="reason" required maxLength={2000} className={inputErrorBorder(helpErrors.reason, input)} value={reason} onChange={e => {
+          setReason(e.target.value);
+          if (helpErrors.reason) setHelpErrors(p => ({ ...p, reason: validateMessage(e.target.value, { required: true, minLength: 5, maxLength: 2000, label: 'Support details' }) }));
+        }} />
+        <FieldError error={helpErrors.reason} />
+      </Field>
+      <button className={`${primary} justify-self-start`} disabled={busy}>Submit for review</button>
+    </form>}
   </article>;
 }

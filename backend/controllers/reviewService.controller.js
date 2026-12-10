@@ -7,23 +7,26 @@ const {
 } = require("../services/review.services");
 const recycleBinService = require('../services/recycleBin.service');
 const pool = require('../config/db');
+const { validatePersonName } = require('../utils/validation');
 
 const createReviewController = async (req, res) => {
   try {
     const { name, description, treatment, rating, city, date } = req.body;
 
-    // basic validation
-    if (!name || !description || !rating) {
-      return res.status(400).json({
-        message: "name, description and rating are required",
-      });
+    const cleanName = validatePersonName(name, { required: true, label: "Name", field: "name" });
+    if (!description || !String(description).trim()) {
+      return res.status(400).json({ message: "Review description is required.", field: "description" });
+    }
+    const numRating = Number(rating);
+    if (!Number.isInteger(numRating) || numRating < 1 || numRating > 5) {
+      return res.status(400).json({ message: "Rating must be between 1 and 5.", field: "rating" });
     }
 
     const review = await createReviewService({
-      name,
-      description,
+      name: cleanName,
+      description: String(description).trim(),
       treatment,
-      rating,
+      rating: numRating,
       city,
       date,
     });
@@ -34,8 +37,9 @@ const createReviewController = async (req, res) => {
     });
   } catch (error) {
     console.error("Create review error:", error);
-    return res.status(500).json({
-      message: "Failed to create review",
+    return res.status(error.statusCode || error.status || 500).json({
+      message: error.message || "Failed to create review",
+      ...(error.field ? { field: error.field } : {}),
     });
   }
 };
@@ -78,11 +82,16 @@ const updateReviewController = async (req, res) => {
         const { id } = req.params;
         const { name, description, treatment, rating, city, date } = req.body;
 
-        if (!name || !description || !rating) {
-            return res.status(400).json({ message: "name, description and rating are required" });
+        const cleanName = validatePersonName(name, { required: true, label: "Name", field: "name" });
+        if (!description || !String(description).trim()) {
+            return res.status(400).json({ message: "Review description is required.", field: "description" });
+        }
+        const numRating = Number(rating);
+        if (!Number.isInteger(numRating) || numRating < 1 || numRating > 5) {
+            return res.status(400).json({ message: "Rating must be between 1 and 5.", field: "rating" });
         }
 
-        const updated = await updateReviewService(id, { name, description, treatment, rating, city, date });
+        const updated = await updateReviewService(id, { name: cleanName, description: String(description).trim(), treatment, rating: numRating, city, date });
 
         if (!updated) {
             return res.status(404).json({ message: "Review not found" });
@@ -91,7 +100,10 @@ const updateReviewController = async (req, res) => {
         return res.status(200).json({ message: "Review updated successfully", data: updated });
     } catch (error) {
         console.error("Update review error:", error);
-        return res.status(500).json({ message: "Failed to update review" });
+        return res.status(error.statusCode || error.status || 500).json({
+            message: error.message || "Failed to update review",
+            ...(error.field ? { field: error.field } : {}),
+        });
     }
 };
 

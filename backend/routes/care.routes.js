@@ -1,5 +1,6 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { validatePersonName, validateMobileNumber } = require('../utils/validation');
 
 const transitions = {
     confirmed: ['consulted', 'cancelled', 'no_show'],
@@ -102,8 +103,7 @@ function createCareRouter(db) {
     router.get('/session', (req,res)=>res.json({user:req.user,canManage:!!req.user.isadmin||!!req.hospitals.length}));
     router.post('/appointments', route(async (req,res) => {
         const b=req.body, slotId=integer(b.slot_id), key=uuid(b.request_key);
-        const name=text(b.patient_name,100), phone=text(b.patient_phone,20), requirement=text(b.requirement);
-        if(!/^\+?[0-9 ()-]{8,20}$/.test(phone)) fail(400,'Enter a valid phone number.');
+        const name=validatePersonName(b.patient_name,{label:'Patient name',field:'patient_name'}), phone=validateMobileNumber(b.patient_phone,{required:true,allowInternational:true,field:'patient_phone'}), requirement=text(b.requirement);
         const result=await transaction(async c=>{
             await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[`${req.user.id}:${key}`]);
             const prior=await c.query('SELECT * FROM care_appointments WHERE user_id=$1 AND request_key=$2',[req.user.id,key]);
@@ -296,7 +296,7 @@ function createCareRouter(db) {
         if(res.headersSent)return next(err);
         const status=err.status||(err.code==='23505'?409:['23503','23514','22P02','22007'].includes(err.code)?400:500);
         if(status===500)console.error('Hospital care request failed:',err.code||err.message);
-        res.status(status).json({message:err.status?err.message:status===409?'This entry already exists.':status===400?'Check your selections and entered values.':'Unable to complete the request. Please try again.'});
+        res.status(status).json({message:err.status?err.message:status===409?'This entry already exists.':status===400?'Check your selections and entered values.':'Unable to complete the request. Please try again.',...(err.field?{field:err.field}:{})});
     });
     return router;
 }
