@@ -48,8 +48,10 @@ app.use('/api/care', require('./routes/care.routes').createCareRouter(require('.
 app.use('/api/lab', require('./routes/lab.routes').createLabRouter(pool));
 app.use('/api/diagnostic-tests', require('./routes/lab.routes').createDiagnosticTestsRouter(pool));
 
-// 5. Start
-pool.query('SELECT 1').then(() => {
+// Vercel imports the Express app as a serverless handler; local Node starts a listener.
+module.exports = app;
+
+if (require.main === module && !process.env.VERCEL) pool.query('SELECT 1').then(() => {
     app.listen(PORT, () => {
         console.log("Server running on http://localhost:" + PORT);
         console.log("Database ready");

@@ -3,6 +3,8 @@ const developmentOrigins = new Set([
     'http://localhost:5173',
 ]);
 
+const productionOrigins = new Set(['https://muftmadad-new-001-6eyg.vercel.app']);
+
 function configuredOrigins() {
     // FRONTEND_URL remains supported so existing deployments keep working.
     return (process.env.CORS_ALLOWED_ORIGINS || process.env.FRONTEND_URL || '')
@@ -14,7 +16,7 @@ function configuredOrigins() {
 function isAllowedOrigin(origin) {
     // Requests without Origin are non-browser requests (health checks, server-to-server).
     if (!origin) return true;
-    return developmentOrigins.has(origin) || configuredOrigins().includes(origin);
+    return developmentOrigins.has(origin) || productionOrigins.has(origin) || configuredOrigins().includes(origin);
 }
 
 const corsOptions = {
