@@ -1,7 +1,7 @@
 const { validateDirectoryContact } = require('../config/directory-validation');
 // services/hospital.services.js
 const pool = require('../config/db');
-const { v4: uuidv4 } = require('uuid');
+const { randomUUID: uuidv4 } = require('node:crypto');
 
 // ─── Helper: convert location to PostgreSQL point literal ────────────────────
 // Accepts: null | { lat, lng } | { x, y } | "lat,lng" string

@@ -1,5 +1,5 @@
 const pool = require('../config/db');
-const { v4: uuidv4 } = require('uuid');
+const { randomUUID: uuidv4 } = require('node:crypto');
 
 const createSpecialityService = async (data) => {
     const {
